@@ -32,8 +32,17 @@ builder: (context, child) {
 
 ## 2. Adaptive Navigation Shell (`BottomNavigationBar` <-> `NavigationRail`)
 
+| Device & Posture | Bar vs. Rail | Edge / Width / Alignment |
+|---|---|---|
+| iPhone Duo outer portrait (`466×678`, side status strip) | Vertical `NavigationRail` | Inside status-bar column (`max(72, inset)`), `Alignment.bottomCenter` |
+| iPhone Duo outer landscape (`678×466`, side status strip + corner camera) | Vertical `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of corner camera (`railTopInset`/`railBottomInset`) |
+| iPhone Duo inner landscape (`951×669`, side status strip) | Vertical `NavigationRail` | Inside status-bar column (`max(72, inset)`), `Alignment.bottomCenter`, padded clear of active occlusions |
+| iPhone Duo inner unfolded portrait (`669×951`, side status strip) | Horizontal `BottomNavigationBar` | Wrapped in `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` (clear of both hinge & `85dp` status strip) |
+| Slab iPhone portrait (`393×852`) | Horizontal `BottomNavigationBar` | `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` |
+| Slab iPhone landscape (`852×393`) | Vertical `NavigationRail` | Camera-free side (`cameraCutoutEdge` opposite), `Alignment.center` |
+
 ```dart
-// ❌ BEFORE: centered bottom bar straddles the hinge in book posture; wastes space in landscape
+// ❌ BEFORE: centered bottom bar straddles the hinge / overlaps status strip; hardcoded 72dp rail ignores 85dp Duo strip & corner camera
 Scaffold(
   body: navigationShell,
   bottomNavigationBar: Center(
@@ -44,37 +53,124 @@ Scaffold(
   ),
 );
 
-// ✅ AFTER: rail in landscape/status-strip mode, confined bottom bar in book posture
+// ✅ AFTER: iPhone Duo + slab phone + Android foldable aware navigation shell
+final MediaQueryData mediaQuery = MediaQuery.of(context);
+final EdgeInsets padding = mediaQuery.padding;
 final NavigationRailEdge? railEdge = context.navigationRailEdge;
 final bool usesRail = railEdge != null;
-final EdgeInsets padding = MediaQuery.paddingOf(context);
+final bool railOnLeft = railEdge == NavigationRailEdge.left;
 
-// 1) Adjust content padding so child pages know about the rail (and reclaim 85dp bottom inset when using rail)
+final NavigationRailEdge? cameraEdge = context.cameraCutoutEdge;
+final bool isSymmetricCutout =
+    context.foldGeometry?.verticalBarEdge == null &&
+    (cameraEdge == null || cameraEdge == railEdge) &&
+    FoldableBreakpoints.isSymmetricHorizontalCutout(
+      leftInset: padding.left,
+      rightInset: padding.right,
+    );
+final double edgeSideInset = railOnLeft ? padding.left : padding.right;
+
+final double railEdgeOffset = (usesRail && isSymmetricCutout) ? edgeSideInset : 0;
+final double railWidth = (usesRail && isSymmetricCutout)
+    ? FoldableBreakpoints.navigationRailWidth
+    : math.max(FoldableBreakpoints.navigationRailWidth, edgeSideInset);
+final double reservedRailSpace = railEdgeOffset + railWidth;
+
+final FoldGeometry? foldGeometry = context.foldGeometry;
+final bool usesStatusStripRail = usesRail &&
+    FoldableBreakpoints.usesStatusStripRailOf(
+      mediaQuery.size,
+      leftInset: padding.left,
+      rightInset: padding.right,
+      preferredEdge: foldGeometry?.verticalBarEdgeFor(
+        Directionality.maybeOf(context) ?? TextDirection.ltr,
+      ),
+      hasFold: context.hasFold,
+    );
+
+double railTopInset = padding.top;
+double railBottomInset = padding.bottom;
+bool hasVerticalOcclusion = false;
+if (usesRail) {
+  if (usesStatusStripRail && context.isCompactHeight) {
+    if (railOnLeft) {
+      railTopInset = math.max(railTopInset, edgeSideInset);
+    } else {
+      railBottomInset = math.max(railBottomInset, edgeSideInset);
+    }
+  }
+  if (foldGeometry != null) {
+    final double railLeft = railOnLeft
+        ? railEdgeOffset
+        : mediaQuery.size.width - railEdgeOffset - railWidth;
+    final double railRight = railLeft + railWidth;
+    for (final FoldRegion region in foldGeometry.regions) {
+      if (region.isDivision || !region.isUsable) continue;
+      if (region.rect.right <= railLeft || region.rect.left >= railRight) continue;
+      hasVerticalOcclusion = true;
+      if (region.rect.center.dy < mediaQuery.size.height / 2) {
+        railTopInset = math.max(railTopInset, region.rect.bottom);
+      } else {
+        railBottomInset = math.max(
+          railBottomInset,
+          mediaQuery.size.height - region.rect.top,
+        );
+      }
+    }
+  }
+  if (!usesStatusStripRail &&
+      !hasVerticalOcclusion &&
+      context.navigationRailAlignment == Alignment.center) {
+    final double symmetricVertical = math.max(railTopInset, railBottomInset);
+    railTopInset = symmetricVertical;
+    railBottomInset = symmetricVertical;
+  }
+}
+
+// 1) Reserve rail space (and reclaim bottom bar inset) or reserve 85dp bottom bar overlay
 final MediaQueryData contentMq = usesRail
-    ? MediaQuery.of(context).copyWith(
+    ? mediaQuery.copyWith(
         padding: padding.copyWith(
-          left: railEdge == NavigationRailEdge.left ? math.max(padding.left, 72) : padding.left,
-          right: railEdge == NavigationRailEdge.right ? math.max(padding.right, 72) : padding.right,
+          bottom: padding.bottom,
+          left: railOnLeft ? math.max(padding.left, reservedRailSpace) : padding.left,
+          right: railOnLeft ? padding.right : math.max(padding.right, reservedRailSpace),
         ),
       )
-    : MediaQuery.of(context).copyWith(
+    : mediaQuery.copyWith(
         padding: padding.copyWith(bottom: math.max(padding.bottom, 85)),
       );
 
-// 2) Confine the bottom bar inside FoldPaneConfiner when not using rail
+// 2) Render rail or confined bottom bar (SafeArea keeps it clear of Duo's 85dp side status strip!)
 final Widget chrome = usesRail
     ? Align(
-        alignment: railEdge == NavigationRailEdge.left
-            ? Alignment.centerLeft
-            : Alignment.centerRight,
-        child: RepaintBoundary(child: MyNavigationRail(edge: railEdge)),
+        alignment: railOnLeft ? Alignment.centerLeft : Alignment.centerRight,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: railOnLeft ? railEdgeOffset : 0,
+            right: railOnLeft ? 0 : railEdgeOffset,
+            top: railTopInset,
+            bottom: railBottomInset,
+          ),
+          child: RepaintBoundary(
+            child: MyNavigationRail(
+              width: railWidth,
+              alignment: context.navigationRailAlignment, // bottomCenter on Duo, center on slab
+            ),
+          ),
+        ),
       )
     : FoldPaneConfiner(
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: RepaintBoundary(child: MyBottomBar()),
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Align(
+            alignment: Platform.isIOS ? Alignment.bottomCenter : const Alignment(0.0, 0.98),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: FoldableBreakpoints.maxNavigationBarWidth,
+              ),
+              child: RepaintBoundary(child: MyBottomBar()),
+            ),
           ),
         ),
       );

@@ -115,46 +115,100 @@ void main() {
     expect(horizontal!.bounds.top, 457);
   });
 
-  testWidgets('iPhone Duo bridge selects rail in landscape, bar in portrait', (
-    WidgetTester tester,
-  ) async {
-    const FoldGeometry duo = FoldGeometry(
-      hingeStatus: HingeStatus.fullyOpen,
-      verticalBarEdge: NavigationRailEdge.right,
-      regions: <FoldRegion>[
-        FoldRegion(
-          isDivision: false,
-          isActive: true,
-          rect: Rect.fromLTWH(866, 0, 85, 92),
-        ),
-      ],
-    );
-    NavigationRailEdge? edge;
-
-    tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(951, 669);
-    tester.view.padding = const FakeViewPadding(right: 85);
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      _testApp(
-        FoldBridgeScope(
-          source: const StaticFoldGeometrySource(duo),
-          child: Builder(
-            builder: (BuildContext context) {
-              edge = context.navigationRailEdge;
-              return const SizedBox.expand();
-            },
+  testWidgets(
+    'iPhone Duo and slab iPhone select expected rail/bar edge and alignment',
+    (WidgetTester tester) async {
+      const FoldGeometry duo = FoldGeometry(
+        hingeStatus: HingeStatus.fullyOpen,
+        verticalBarEdge: NavigationRailEdge.right,
+        regions: <FoldRegion>[
+          FoldRegion(
+            isDivision: false,
+            isActive: true,
+            rect: Rect.fromLTWH(866, 0, 85, 92),
           ),
-        ),
-      ),
-    );
-    expect(edge, NavigationRailEdge.right);
+        ],
+      );
+      NavigationRailEdge? edge;
+      Alignment? railAlignment;
 
-    tester.view.physicalSize = const Size(669, 951);
-    await tester.pump();
-    expect(edge, isNull);
-  });
+      Future<void> pumpContext({
+        required Size size,
+        required FakeViewPadding padding,
+        FoldGeometry geometry = FoldGeometry.empty,
+      }) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = size;
+        tester.view.padding = padding;
+        await tester.pumpWidget(
+          _testApp(
+            FoldBridgeScope(
+              source: StaticFoldGeometrySource(geometry),
+              child: Builder(
+                builder: (BuildContext context) {
+                  edge = context.navigationRailEdge;
+                  railAlignment = context.navigationRailAlignment;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        );
+      }
+
+      addTearDown(tester.view.reset);
+
+      // 1. iPhone Duo outer portrait: rail in right status-bar column, bottomCenter
+      await pumpContext(
+        size: const Size(466, 678),
+        padding: const FakeViewPadding(right: 85),
+        geometry: duo,
+      );
+      expect(edge, NavigationRailEdge.right);
+      expect(railAlignment, Alignment.bottomCenter);
+
+      // 2. iPhone Duo outer landscape: rail in right status-bar column, bottomCenter
+      await pumpContext(
+        size: const Size(678, 466),
+        padding: const FakeViewPadding(right: 85, bottom: 21),
+        geometry: duo,
+      );
+      expect(edge, NavigationRailEdge.right);
+      expect(railAlignment, Alignment.bottomCenter);
+
+      // 3. iPhone Duo inner landscape: rail in right status-bar column, bottomCenter
+      await pumpContext(
+        size: const Size(951, 669),
+        padding: const FakeViewPadding(right: 85),
+        geometry: duo,
+      );
+      expect(edge, NavigationRailEdge.right);
+      expect(railAlignment, Alignment.bottomCenter);
+
+      // 4. iPhone Duo inner unfolded portrait: horizontal bottom bar (rail == null)
+      await pumpContext(
+        size: const Size(669, 951),
+        padding: const FakeViewPadding(right: 85),
+        geometry: duo,
+      );
+      expect(edge, isNull);
+
+      // 5. Slab iPhone portrait -> bottom bar; slab landscape -> camera-free rail centered
+      await pumpContext(
+        size: const Size(393, 852),
+        padding: const FakeViewPadding(top: 59, bottom: 34),
+      );
+      expect(edge, isNull);
+
+      await pumpContext(
+        size: const Size(852, 393),
+        padding: const FakeViewPadding(left: 59, right: 59, bottom: 21),
+        geometry: const FoldGeometry(cameraEdge: NavigationRailEdge.right),
+      );
+      expect(edge, NavigationRailEdge.left);
+      expect(railAlignment, Alignment.center);
+    },
+  );
 
   testWidgets('live fold and unfold preserves descendant State', (
     WidgetTester tester,

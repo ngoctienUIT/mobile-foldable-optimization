@@ -449,6 +449,7 @@ abstract final class FoldableBreakpoints {
   static const double maxBottomSheetWidth = 480;
   static const double twoColumnMinWidth = 720;
   static const double twoPaneMinWidth = compactWidthMax;
+  static const double maxNavigationBarWidth = 420;
   static const double navigationRailWidth = 72;
   static const double minPaneWidth = 240;
 
@@ -490,6 +491,14 @@ abstract final class FoldableBreakpoints {
 
   static bool supportsUpsideDownRotationOf(Size size) =>
       size.shortestSide >= compactWidthMax;
+
+  static bool isSymmetricHorizontalCutout({
+    required double leftInset,
+    required double rightInset,
+  }) =>
+      leftInset >= minStatusStripWidth &&
+      rightInset >= minStatusStripWidth &&
+      (leftInset - rightInset).abs() < symmetricInsetTolerance;
 
   static bool isSlabPhoneOf(Size size) =>
       size.shortestSide < maxSlabLandscapeHeight;

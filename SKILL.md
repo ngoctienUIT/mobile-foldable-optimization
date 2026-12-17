@@ -6,11 +6,6 @@ description: >-
   making an un-optimized Flutter project foldable-ready, reviewing DisplayFeature
   or hinge handling, adapting navigation bars/rails and book/tabletop layouts,
   or bridging iOS fold geometry.
-license: MIT
-compatibility: Flutter projects (Android & iOS); bash required for scripts/audit_foldable.sh
-metadata:
-  author: ngoctienUIT
-  version: "1.0.0"
 ---
 
 # Flutter Foldable & Dual-Screen Optimization
@@ -40,9 +35,9 @@ End-to-end migration workflow to audit any Flutter app, unlock native Android/iO
 ## 5-Phase Migration Workflow
 
 ### Phase 1 — Audit & Classify Screens
-1. Run the diagnostic script from the target project root (where `<skill-dir>` is the folder containing this `SKILL.md`, e.g. `.agents/skills/flutter-foldable-optimization`):
+1. Run the diagnostic script from the target project root:
    ```bash
-   bash <skill-dir>/scripts/audit_foldable.sh .
+   bash .agents/skills/flutter-foldable-optimization/scripts/audit_foldable.sh .
    ```
 2. Classify every route in `lib/` into one of 4 buckets:
    - **Navigation shell**: bottom bar ↔ vertical `NavigationRail`
@@ -64,7 +59,9 @@ End-to-end migration workflow to audit any Flutter app, unlock native Android/iO
 Apply the Before/After patterns in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
 1. Replace global `wp()`/`hp()`, `MediaQuery.of(context).size`, and unbounded `.w`/`.h`/`.sp` scaling with `context.windowSize`, `context.referenceMobileWidth`, and `LayoutBuilder`.
 2. Wrap single-pane screen bodies and bottom bars in `FoldPaneConfiner` and cap content width (`560–720dp`).
-3. Wrap `BottomNavigationBar` in `FoldPaneConfiner` and switch to `NavigationRail` via `context.navigationRailEdge` on landscape/status-strip windows.
+3. Wrap `BottomNavigationBar` in `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` (clear of both the hinge and iPhone Duo's `85dp` side status strip in unfolded portrait `669×951`), and switch to `NavigationRail` via `context.navigationRailEdge` / `context.navigationRailAlignment`:
+   - iPhone Duo (`466×678`, `678×466`, `951×669`): vertical rail inside the side status-bar column (`max(72, inset)`), aligned `Alignment.bottomCenter` and padded clear of corner-camera / active occlusions.
+   - Slab iPhone landscape (`852×393`): vertical rail on the camera-free side, aligned `Alignment.center`.
 4. On tabletop screens, scope the lower pane's `MediaQuery` (`size: Size(width, controlsHeight)`, `padding.top: 0`) and guard side-pane checks with `context.separatingHorizontalFeature == null`.
 5. Confine raw `OverlayEntry` / `showGeneralDialog` popups to the anchor's side of `context.separatingVerticalFeature`.
 
@@ -106,3 +103,22 @@ Apply the Before/After patterns in [references/layout_migration_patterns.md](./r
 | Surface Duo (flat spanned) | `700 × 840` | `Rect.fromLTWH(340, 0, 20, 840)`, `hinge`, `postureFlat` |
 | iPhone Duo (outer portrait / landscape) | `466 × 678` / `678 × 466` | `padding: right 85` (corner camera / status strip) |
 | iPhone Duo (inner portrait / landscape) | `669 × 951` / `951 × 669` | `Rect.fromLTWH(300, 0, 20, 951)`, `hinge`, `postureHalfOpened`, `padding: right 85` |
+
+### Navigation Bar vs. Navigation Rail Matrix (iPhone Duo & Slab Phones)
+
+| State | Chrome Type | Placement & Alignment |
+|---|---|---|
+| iPhone Duo outer portrait (`466×678`, side status strip) | `NavigationRail` | Inside status-bar column (`max(72, inset)`), `Alignment.bottomCenter` |
+| iPhone Duo outer landscape (`678×466`, side strip + corner camera) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of corner camera |
+| iPhone Duo inner landscape (`951×669`, side status strip) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of occlusions |
+| iPhone Duo inner unfolded portrait (`669×951`) | `BottomNavigationBar` | `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` (clear of hinge & `85dp` status strip) |
+| Slab iPhone portrait (`393×852`) | `BottomNavigationBar` | `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` |
+| Slab iPhone landscape (`852×393`) | `NavigationRail` | Camera-free edge (`cameraCutoutEdge` opposite), `Alignment.center` |
+
+---
+
+## Installing in Another Project
+
+Copy `.agents/skills/flutter-foldable-optimization/` to:
+- **Project-scoped** (recommended for team sharing): `<other_project>/.agents/skills/flutter-foldable-optimization/`
+- **Machine-global**: `~/.gemini/config/skills/flutter-foldable-optimization/`
