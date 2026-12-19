@@ -378,6 +378,10 @@ class _FoldBridgeScopeState extends State<FoldBridgeScope> {
 }
 
 abstract final class FoldableOrientationPolicy {
+  static const List<DeviceOrientation> portraitOnly = <DeviceOrientation>[
+    DeviceOrientation.portraitUp,
+  ];
+
   static const List<DeviceOrientation> freeRotation = <DeviceOrientation>[
     DeviceOrientation.portraitUp,
     DeviceOrientation.landscapeLeft,
@@ -390,6 +394,11 @@ abstract final class FoldableOrientationPolicy {
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ];
+
+  static const Size _fallbackDisplaySize = Size(
+    FoldableBreakpoints.phoneReferenceWidth,
+    844,
+  );
 
   static bool? _upsideDownApplied;
 
@@ -404,23 +413,28 @@ abstract final class FoldableOrientationPolicy {
     );
   }
 
-  static Future<void> applyForView(FlutterView view) {
+  /// Reads the physical display (`view.display`), not the window, so Split View
+  /// or Stage Manager does not falsely lock rotation on tablets and foldables.
+  static Size displaySizeOf(FlutterView view) {
     final display = view.display;
     final double ratio = display.devicePixelRatio;
-    if (ratio <= 0) return apply(const Size(393, 844));
+    if (ratio <= 0) return _fallbackDisplaySize;
     final Size logical = display.size / ratio;
     if (logical.width <= 0 || logical.height <= 0) {
-      return apply(const Size(393, 844));
+      return _fallbackDisplaySize;
     }
-    return apply(logical);
+    return logical;
   }
+
+  static Future<void> applyForView(FlutterView view) =>
+      apply(displaySizeOf(view));
 
   static Future<void> applyForCurrentDisplay() {
     final views = PlatformDispatcher.instance.views;
     final view =
         PlatformDispatcher.instance.implicitView ??
         (views.isEmpty ? null : views.first);
-    if (view == null) return apply(const Size(393, 844));
+    if (view == null) return apply(_fallbackDisplaySize);
     return applyForView(view);
   }
 
@@ -428,9 +442,52 @@ abstract final class FoldableOrientationPolicy {
   static void reset() => _upsideDownApplied = null;
 }
 
+abstract final class FoldableMotion {
+  static const Duration layoutDuration = Duration(milliseconds: 280);
+  static const Duration chromeDuration = Duration(milliseconds: 240);
+  static const Duration contentSwitchDuration = Duration(milliseconds: 220);
+
+  static const Curve layoutCurve = Curves.easeOutCubic;
+  static const Curve switchInCurve = Curves.easeOutCubic;
+  static const Curve switchOutCurve = Curves.easeInCubic;
+
+  static bool reduceMotionOf(BuildContext context) =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  static Duration durationOf(
+    BuildContext context, [
+    Duration normal = layoutDuration,
+  ]) => reduceMotionOf(context) ? Duration.zero : normal;
+
+  /// Quantizes image cache dimensions into buckets to avoid cache thrashing
+  /// during fold/unfold and window-resize animations.
+  static int? quantizedCacheExtent(
+    double logicalSize,
+    double devicePixelRatio, {
+    int step = 128,
+    int? maxExtent,
+  }) {
+    if (!logicalSize.isFinite ||
+        logicalSize <= 0 ||
+        !devicePixelRatio.isFinite ||
+        devicePixelRatio <= 0) {
+      return null;
+    }
+    final int safeStep = math.max(1, step);
+    final int raw = (logicalSize * devicePixelRatio).ceil();
+    final int bucket = ((raw + safeStep - 1) ~/ safeStep) * safeStep;
+    final int clamped = maxExtent != null
+        ? math.min(bucket, maxExtent)
+        : bucket;
+    return math.max(1, clamped);
+  }
+}
+
 abstract final class FoldableBreakpoints {
   static const double compactWidthMax = 600;
   static const double mediumWidthMax = 840;
+  static const double largeWidthMin = 1200;
+  static const double extraLargeWidthMin = 1600;
   static const double compactHeightMax = 500;
   static const double maxSlabLandscapeHeight = 450;
   static const double expandedHeightMin = 780;
@@ -442,16 +499,28 @@ abstract final class FoldableBreakpoints {
   static const double minReferenceWidth = 300;
   static const double maxReferenceWidth = 420;
 
+  static const double tallSafeHeightMin = 640;
+
   static const double maxContentWidth = 720;
   static const double maxReadingWidth = 560;
   static const double maxListWidth = 640;
   static const double maxDialogWidth = 440;
   static const double maxBottomSheetWidth = 480;
+  static const double maxPaneWidth = 440;
+  static const double paneGap = 24;
   static const double twoColumnMinWidth = 720;
   static const double twoPaneMinWidth = compactWidthMax;
   static const double maxNavigationBarWidth = 420;
   static const double navigationRailWidth = 72;
+  static const double masterPaneWidth = 400;
   static const double minPaneWidth = 240;
+
+  static const double minControlPaneWidth = 300;
+  static const double maxControlPaneWidth = 420;
+  static const double wideControlPaneWidth = 480;
+  static const double controlPaneWidthFactor = 0.44;
+
+  static const double maxIllustrationHeightRatio = 0.3;
 
   static WindowWidthClass widthClassOf(double width) {
     if (width < compactWidthMax) return WindowWidthClass.compact;
@@ -471,6 +540,12 @@ abstract final class FoldableBreakpoints {
 
   static double scaleOf(Size size) =>
       referenceMobileWidthOf(size) / phoneReferenceWidth;
+
+  static bool isTallWindowOf(
+    Size size, {
+    double safeTop = 0,
+    double safeBottom = 0,
+  }) => size.height - safeTop - safeBottom >= tallSafeHeightMin;
 
   static double centeredInsetOf(
     double width, {
@@ -605,6 +680,33 @@ abstract final class FoldableBreakpoints {
     return null;
   }
 
+  static bool usesNavigationRailOf(
+    Size size, {
+    double leftInset = 0,
+    double rightInset = 0,
+    NavigationRailEdge? preferredEdge,
+    bool hasFold = false,
+    NavigationRailEdge? cameraEdge,
+  }) =>
+      navigationRailEdgeOf(
+        size,
+        leftInset: leftInset,
+        rightInset: rightInset,
+        preferredEdge: preferredEdge,
+        hasFold: hasFold,
+        cameraEdge: cameraEdge,
+      ) !=
+      null;
+
+  static Size boundedIllustrationOf({
+    required Size desired,
+    required double availableHeight,
+  }) {
+    final double maxHeight = availableHeight * maxIllustrationHeightRatio;
+    if (maxHeight <= 0 || desired.height <= maxHeight) return desired;
+    return desired * (maxHeight / desired.height);
+  }
+
   static bool isFoldingFeature(DisplayFeature feature) =>
       feature.type == DisplayFeatureType.hinge ||
       feature.type == DisplayFeatureType.fold;
@@ -684,6 +786,14 @@ extension FoldableContext on BuildContext {
   bool get isCompactHeight => heightClass == WindowHeightClass.compact;
   bool get isExpandedHeight => heightClass == WindowHeightClass.expanded;
   bool get isLandscape => windowWidth > windowHeight;
+  bool get isWideScreen => !isCompactWidth;
+  bool get isLargeScreen => windowWidth >= FoldableBreakpoints.largeWidthMin;
+  bool get isShortScreen => isCompactHeight;
+  bool get isTallWindow => FoldableBreakpoints.isTallWindowOf(
+    windowSize,
+    safeTop: safePadding.top,
+    safeBottom: safePadding.bottom,
+  );
   bool get isTwoPane => FoldableBreakpoints.isTwoPaneOf(windowSize);
   bool get isSidePane => FoldableBreakpoints.isSidePaneOf(windowSize);
   bool get isTwoColumn => FoldableBreakpoints.isTwoColumnOf(
@@ -694,6 +804,26 @@ extension FoldableContext on BuildContext {
   double get referenceMobileWidth =>
       FoldableBreakpoints.referenceMobileWidthOf(windowSize);
   double get contentScale => FoldableBreakpoints.scaleOf(windowSize);
+  double get maxContentWidth => FoldableBreakpoints.maxContentWidth;
+
+  Widget constrained({required Widget child, double? maxWidth}) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth ?? maxContentWidth),
+        child: child,
+      ),
+    );
+  }
+
+  Size boundedIllustrationOf({
+    required Size desired,
+    required double availableHeight,
+  }) {
+    return FoldableBreakpoints.boundedIllustrationOf(
+      desired: desired,
+      availableHeight: availableHeight,
+    );
+  }
 
   List<DisplayFeature> get displayFeatures => MediaQuery.displayFeaturesOf(this);
   FoldGeometry? get foldGeometry => FoldGeometryScope.maybeOf(this);
@@ -816,8 +946,8 @@ class FoldPaneConfiner extends StatefulWidget {
   const FoldPaneConfiner({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 220),
-    this.curve = Curves.easeOutCubic,
+    this.duration = FoldableMotion.layoutDuration,
+    this.curve = FoldableMotion.layoutCurve,
   });
 
   final Widget child;
@@ -898,14 +1028,16 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
         _lastWindowWidth > 0 ? _lastWindowWidth : windowWidth,
       );
       _targetPadding = targetPadding;
-      final bool reduceMotion =
-          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduceMotion || widget.duration == Duration.zero) {
+      final Duration effectiveDuration = FoldableMotion.durationOf(
+        context,
+        widget.duration,
+      );
+      if (effectiveDuration == Duration.zero) {
         _fromPadding = targetPadding;
         _controller.value = 1.0;
       } else {
         _controller
-          ..duration = widget.duration
+          ..duration = effectiveDuration
           ..forward(from: 0.0);
       }
     }
@@ -988,6 +1120,123 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
       child: MediaQuery(data: targetMq, child: widget.child),
       builder: (context, child) {
         return Padding(padding: _effectivePadding(mq.size.width), child: child);
+      },
+    );
+  }
+}
+
+/// Applies a subtle fade when discrete layout modes change (for example,
+/// `twoColumns`, `isCompactHeight`, or `tilesPerRow`) while keeping state.
+class AdaptiveLayoutTransition extends StatefulWidget {
+  const AdaptiveLayoutTransition({
+    super.key,
+    required this.layoutKey,
+    required this.child,
+    this.duration = FoldableMotion.contentSwitchDuration,
+    this.curve = FoldableMotion.layoutCurve,
+    this.beginOpacity = 0.72,
+  });
+
+  final Object layoutKey;
+  final Widget child;
+  final Duration duration;
+  final Curve curve;
+  final double beginOpacity;
+
+  @override
+  State<AdaptiveLayoutTransition> createState() =>
+      _AdaptiveLayoutTransitionState();
+}
+
+class _AdaptiveLayoutTransitionState extends State<AdaptiveLayoutTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+    value: 1.0,
+  );
+  late CurvedAnimation _curvedAnimation = CurvedAnimation(
+    parent: _controller,
+    curve: widget.curve,
+  );
+  late Animation<double> _opacity = Tween<double>(
+    begin: widget.beginOpacity,
+    end: 1.0,
+  ).animate(_curvedAnimation);
+
+  @override
+  void didUpdateWidget(AdaptiveLayoutTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.curve != widget.curve ||
+        oldWidget.beginOpacity != widget.beginOpacity) {
+      _curvedAnimation.dispose();
+      _curvedAnimation = CurvedAnimation(
+        parent: _controller,
+        curve: widget.curve,
+      );
+      _opacity = Tween<double>(
+        begin: widget.beginOpacity,
+        end: 1.0,
+      ).animate(_curvedAnimation);
+    }
+    if (oldWidget.layoutKey != widget.layoutKey) {
+      final Duration effectiveDuration = FoldableMotion.durationOf(
+        context,
+        widget.duration,
+      );
+      if (effectiveDuration == Duration.zero) {
+        _controller.value = 1.0;
+      } else {
+        _controller
+          ..duration = effectiveDuration
+          ..forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _curvedAnimation.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: RepaintBoundary(child: widget.child),
+    );
+  }
+}
+
+/// Scrollable, width-capped single-pane body that centers vertically on tall
+/// windows and scrolls cleanly on short clamshell/landscape viewports.
+class ResponsiveContentBody extends StatelessWidget {
+  const ResponsiveContentBody({
+    super.key,
+    required this.builder,
+    this.maxWidth = FoldableBreakpoints.maxReadingWidth,
+  });
+
+  final Widget Function(BuildContext context, double availableHeight) builder;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: builder(context, constraints.maxHeight),
+              ),
+            ),
+          ),
+        );
       },
     );
   }

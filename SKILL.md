@@ -1,34 +1,29 @@
 ---
 name: flutter-foldable-optimization
 description: >-
-  Audit, migrate, and optimize Flutter apps for foldable and dual-screen devices
-  (Galaxy Z Fold/Flip, Pixel Fold, Surface Duo, iPhone Duo/Fold). Use when
-  making an un-optimized Flutter project foldable-ready, reviewing DisplayFeature
-  or hinge handling, adapting navigation bars/rails and book/tabletop layouts,
-  or bridging iOS fold geometry.
+  Audits, migrates, and optimizes Flutter apps for foldable, dual-screen, and
+  large-screen devices (Galaxy Z Fold/Flip/Tri-Fold, Pixel Fold, Surface Duo,
+  iPhone Duo, iPad, Android tablets, and Split View). Use when adapting an
+  existing Flutter project for foldables, handling DisplayFeature hinges and
+  book/tabletop postures, replacing static sizing with responsive breakpoints,
+  implementing adaptive NavigationRail/BottomNavigationBar shells, or bridging
+  iOS fold geometry natively.
 ---
 
 # Flutter Foldable & Dual-Screen Optimization
 
-End-to-end migration workflow to audit any Flutter app, unlock native Android/iOS foldable support, install zero-dependency core primitives, and refactor layouts without breaking slab phones or tablets.
+End-to-end migration workflow to audit any Flutter app, unlock native Android/iOS foldable and large-screen support, install zero-dependency core primitives, and refactor layouts without breaking slab phones or tablets.
 
-## When to Use This Skill
-
-- Bringing an existing slab-phone Flutter app up to foldable & dual-screen quality
-- Auditing `AndroidManifest.xml`, `Info.plist`, orientation locks, and static sizing (`ScreenUtil`, `wp`/`hp`)
-- Handling `DisplayFeature`s, flat separating hinges (Surface Duo), book/tabletop postures, and adaptive `NavigationRail`
-- Bridging iOS foldable geometry (`reservedRegions`, `UIHingeInteraction`, `verticalBarEdge`) into `MediaQuery.displayFeatures`
-
-## Reference & Script Guide
+## Resource Guide
 
 | Resource | Purpose | Load / Run When |
 |---|---|---|
-| [scripts/audit_foldable.sh](./scripts/audit_foldable.sh) | Scans manifest, plist, sizing, hinges, nav, overlays, tests | Phase 1 (always run first) |
-| [references/android_platform_setup.md](./references/android_platform_setup.md) | `AndroidManifest.xml` flags & emulator posture commands | Phase 2 (Android) |
-| [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) | `Info.plist`, `FoldGeometryChannel.swift`, `AppDelegate` wiring | Phase 2 (iOS) |
-| [references/foldable_core.dart](./references/foldable_core.dart) | Zero-dependency drop-in breakpoints, orientation, bridge, `FoldPaneConfiner` | Phase 3 (copy to `lib/core/foldable/`) |
-| [references/layout_migration_patterns.md](./references/layout_migration_patterns.md) | Before/After recipes for root, nav, single/dual-pane, tabletop, overlays | Phase 4 (refactoring UI) |
-| [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) | Runnable widget test suite covering all postures & state preservation | Phase 5 (verification) |
+| [scripts/audit_foldable.sh](./scripts/audit_foldable.sh) | 10-point scanner for manifest, plist, `pbxproj`, sizing, hinges, nav, overlays, cache sizing, motion, and tests | Phase 1 & Phase 5 |
+| [references/android_platform_setup.md](./references/android_platform_setup.md) | `AndroidManifest.xml`, Android 16/17 (API 36/37) mandate, emulator posture commands | Phase 2 (Android) |
+| [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) | `Info.plist`, `project.pbxproj`, `FoldGeometryChannel.swift`, `AppDelegate`, simulator & store assets | Phase 2 (iOS / iPhone Duo) |
+| [references/foldable_core.dart](./references/foldable_core.dart) | Zero-dependency drop-in: `FoldGeometry`, `FoldBridgeScope`, `FoldableOrientationPolicy`, `FoldableMotion`, `FoldableBreakpoints`, `FoldableContext`, `FoldPaneConfiner`, `AdaptiveLayoutTransition`, `ResponsiveContentBody` | Phase 3 |
+| [references/layout_migration_patterns.md](./references/layout_migration_patterns.md) | 7 Before/After recipes: root wiring, nav shell, single-pane/auth, two-column/grids/sticky bars, dual-pane/tabletop, scaling/media/cache, overlays/modals | Phase 4 |
+| [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) | Runnable regression test suite with the 11-viewport matrix, bridge, orientation policy, motion, and state preservation tests | Phase 5 |
 
 ---
 
@@ -39,55 +34,70 @@ End-to-end migration workflow to audit any Flutter app, unlock native Android/iO
    ```bash
    bash .agents/skills/flutter-foldable-optimization/scripts/audit_foldable.sh .
    ```
-2. Classify every route in `lib/` into one of 4 buckets:
-   - **Navigation shell**: bottom bar ↔ vertical `NavigationRail`
-   - **Single-pane** (settings, auth, lists, forms): confine with `FoldPaneConfiner` + max-width cap
-   - **Dual-pane / Canvas + Controls** (home, map, master–detail, media): split across separating hinge or switch to tabletop
-   - **Overlays** (`showDialog`, `showModalBottomSheet`, raw `OverlayEntry`): verify hinge avoidance
+2. Inventory every route and modal in `lib/` into 5 buckets:
+   - **Navigation shell**: `BottomNavigationBar` <-> vertical `NavigationRail`
+   - **Single-pane / forms / auth**: `FoldPaneConfiner` + `ResponsiveContentBody` width cap
+   - **Two-column / grids / sticky bars**: portrait 1-column (`isTwoColumn`), landscape 2-column, full-bleed sticky bottom bar
+   - **Dual-pane / Canvas + Controls**: unified `LayoutBuilder` + `Stack` + `AnimatedPositioned` (book, side-pane, tabletop)
+   - **Overlays**: `showDialog` / `showModalBottomSheet` vs raw `OverlayEntry` / `showGeneralDialog`
+3. **Verify**: Every flagged file from the audit script is mapped to a bucket.
 
 ### Phase 2 — Unlock Native Platforms
-1. **Android**: Follow [references/android_platform_setup.md](./references/android_platform_setup.md) (`resizeableActivity="true"`, full `configChanges`, remove `screenOrientation="portrait"` and `maxAspectRatio`).
-2. **iOS**: Follow [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) (add `UIInterfaceOrientationPortraitUpsideDown` to `Info.plist`, add `FoldGeometryChannel.swift`, register in `AppDelegate.swift`).
-   - **Verify**: `plutil -lint ios/Runner/Info.plist` (or your target's `Info.plist`).
+1. **Android**: Follow [references/android_platform_setup.md](./references/android_platform_setup.md) (`resizeableActivity="true"` on both `<application>` and `<activity>`, full `configChanges`, `windowSoftInputMode="adjustResize"`, remove `screenOrientation` and aspect-ratio locks, Android 16/17 readiness).
+2. **iOS / iPhone Duo**: Follow [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) (4 orientations in `Info.plist`, remove `UIRequiresFullScreen`, verify `UIScene` / `SceneDelegate.swift`, set `TARGETED_DEVICE_FAMILY = "1,2"`, add **and register** `FoldGeometryChannel.swift` in `project.pbxproj`, wire `AppDelegate.swift`, remove deprecated `UIScreen.main`).
+3. **Verify**:
+   ```bash
+   plutil -lint ios/*/Info.plist
+   grep -n "FoldGeometryChannel" ios/*.xcodeproj/project.pbxproj
+   ```
 
 ### Phase 3 — Install Core Dart Infrastructure
-1. Copy [references/foldable_core.dart](./references/foldable_core.dart) into `lib/core/foldable/foldable_core.dart` (uses only `flutter/widgets.dart` and `flutter/services.dart`).
-2. Wire `FoldableOrientationPolicy.applyForView(View.of(context))` and `FoldBridgeScope` in your root `MaterialApp.builder` (see [references/layout_migration_patterns.md](./references/layout_migration_patterns.md)).
-   - **Verify**: `flutter analyze lib/core/foldable/`.
+1. Copy [references/foldable_core.dart](./references/foldable_core.dart) into `lib/core/foldable/foldable_core.dart` (or split into your project's existing `config/` / `theme/` / `extension/` / `widgets/` layers). Zero third-party dependencies.
+2. In `main()` and root `MaterialApp.builder`: call `FoldableOrientationPolicy.applyForCurrentDisplay()`, enable `SystemUiMode.edgeToEdge`, deduplicate `FoldableOrientationPolicy.applyForView(View.of(context))` on `MediaQuery` changes, and wrap the app child in `FoldBridgeScope` (see Pattern 1 in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md)).
+3. **Verify**: `flutter analyze lib/core/foldable/`.
 
 ### Phase 4 — Refactor Navigation, Screens, & Overlays
-Apply the Before/After patterns in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
-1. Replace global `wp()`/`hp()`, `MediaQuery.of(context).size`, and unbounded `.w`/`.h`/`.sp` scaling with `context.windowSize`, `context.referenceMobileWidth`, and `LayoutBuilder`.
-2. Wrap single-pane screen bodies and bottom bars in `FoldPaneConfiner` and cap content width (`560–720dp`).
-3. Wrap `BottomNavigationBar` in `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` (clear of both the hinge and iPhone Duo's `85dp` side status strip in unfolded portrait `669×951`), and switch to `NavigationRail` via `context.navigationRailEdge` / `context.navigationRailAlignment`:
-   - iPhone Duo (`466×678`, `678×466`, `951×669`): vertical rail inside the side status-bar column (`max(72, inset)`), aligned `Alignment.bottomCenter` and padded clear of corner-camera / active occlusions.
-   - Slab iPhone landscape (`852×393`): vertical rail on the camera-free side, aligned `Alignment.center`.
-4. On tabletop screens, scope the lower pane's `MediaQuery` (`size: Size(width, controlsHeight)`, `padding.top: 0`) and guard side-pane checks with `context.separatingHorizontalFeature == null`.
-5. Confine raw `OverlayEntry` / `showGeneralDialog` popups to the anchor's side of `context.separatingVerticalFeature`.
+Apply the 7 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
+1. Replace `ScreenUtil`, `wp()`/`hp()`, `MediaQuery.of(context).size`, `OrientationBuilder`, and hardcoded phone ratios with `context.windowSize`, `context.referenceMobileWidth`, `context.contentScale`, height-class density, and `LayoutBuilder`.
+2. Upgrade the navigation shell (`padding` + `viewPadding` rail reservation, Duo `85dp` status-bar column & corner camera inset handling, `AnimatedSwitcher` with reduced-motion bypass, `FoldPaneConfiner` -> `SafeArea(top: false, bottom: false)` around `BottomNavigationBar`).
+3. Wrap single-pane/auth screens and bottom bars in `FoldPaneConfiner` + `ResponsiveContentBody` (`440–720dp`).
+4. Apply the portrait 1-column rule (`context.isTwoColumn` only in landscape with `usableWidth >= 720dp`), adaptive card grids, and full-bleed sticky action bars.
+5. Unify dual-pane canvas + controls screens into a single widget tree handling tabletop, side-pane + hinge, flat side-pane, compact book, and compact flat; clamp detail hero banners above `separatingHorizontalFeature`.
+6. Quantize image `cacheWidth`/`cacheHeight` with `FoldableMotion.quantizedCacheExtent` + `gaplessPlayback: true`.
+7. Cap `showDialog`/`showModalBottomSheet` width (`440`/`480dp`), make bodies scrollable, adapt tabletop modals, and manually confine raw `OverlayEntry`/`showGeneralDialog` popups to the anchor's side of `context.separatingVerticalFeature`.
+8. **Verify**: `flutter analyze lib`.
 
 ### Phase 5 — Verify & Add Regression Tests
-1. Copy [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) into `test/foldable_layout_test.dart`, update the import path, and add screen-specific tests.
-2. Run:
+1. Copy [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) into `test/foldable_layout_test.dart`, update the import path, and add screen-level tests across `kFoldableTestViewports` plus `textScaler` `1.3` and `1.6`.
+2. Re-run the audit script and test suite:
    ```bash
+   bash .agents/skills/flutter-foldable-optimization/scripts/audit_foldable.sh .
    flutter analyze lib test
    flutter test test/foldable_layout_test.dart
    ```
+3. Verify on Android emulators (Resizable, Fold, Flip, Tablet API 36/37) and iPhone Duo simulator (Open / Close / Rotate / Fold / Split View).
 
 ---
 
 ## Golden Architectural Rules
 
 ### MUST DO
-- **Use `isSeparatingFeature`**: `state == postureHalfOpened || (type == hinge && !bounds.isEmpty)`. Matches Jetpack WindowManager and `DisplayFeatureSubScreen` so flat physical hinges (Surface Duo) also split.
+- **Use `isSeparatingFeature`**: `state == postureHalfOpened || (type == hinge && !bounds.isEmpty)` so flat physical hinges (Surface Duo) also split.
 - **Require >= 50% axis span** before treating a `DisplayFeature` as a vertical or horizontal split.
-- **Scope child `MediaQuery`**: update `size`, strip the hinge-side `padding`/`viewPadding`, and shift/filter `displayFeatures` (`FoldPaneConfiner.remainingFeaturesFor`) for confined panes; scope `height` and `padding.top: 0` for tabletop bottom panes.
-- **Keep a stable widget tree** across postures (`LayoutBuilder` / `AnimatedPositioned` / `KeyedSubtree`) so scroll offsets and controllers survive fold/unfold transitions.
+- **Scope child `MediaQuery`**: update `size`, strip hinge-side `padding`/`viewPadding`, and shift/filter `displayFeatures` (`FoldPaneConfiner.remainingFeaturesFor`) for confined panes; scope `height` and `padding.top: 0` / `viewPadding.top: 0` for tabletop bottom panes.
+- **Guard side-pane clamping with `context.separatingHorizontalFeature == null`** so wide tabletop bottom panes are never squeezed into a narrow column.
+- **Keep portrait tablets & unfolded foldables single-column** (`context.isTwoColumn` requires `width > height && usableWidth >= 720`).
+- **Keep a stable widget tree** across postures (`LayoutBuilder` / `AnimatedPositioned` / `KeyedSubtree`) and wrap discrete structural changes in `AdaptiveLayoutTransition` so scroll offsets and controllers survive fold/unfold transitions.
+- **Quantize image cache dimensions** with `FoldableMotion.quantizedCacheExtent` during resize animations.
+- **Drive `FoldableOrientationPolicy` from `view.display`** (physical display), never window size, so Split View / Stage Manager never locks rotation.
 - **Use granular `MediaQuery` aspects** (`sizeOf`, `paddingOf`, `displayFeaturesOf`) in consumers; reserve `MediaQuery.of` for `copyWith` wrappers.
+- **Register `FoldGeometryChannel.swift` in `project.pbxproj`** when adding it on iOS.
 
 ### MUST NOT DO
-- **Never stream continuous `hingeAngle` from iOS**: only emit when discrete `hinge.status` or layout regions change, and cache `toDisplayFeatures()` in `FoldBridgeScope`.
+- **Never stream continuous `hinge.angle` from iOS**: only emit when discrete `hinge.status` or layout regions change, and cache `toDisplayFeatures()` in `FoldBridgeScope`.
+- **Never branch layout on `OrientationBuilder`, `MediaQuery.orientationOf`, or `Platform.isIOS`/`isTablet`**.
 - **Never leave centered `BottomNavigationBar` or raw `OverlayEntry` unconfined** in book posture.
-- **Never double-confine `showDialog` / `showModalBottomSheet`**: Flutter already wraps them in `DisplayFeatureSubScreen`.
+- **Never double-confine `showDialog` / `showModalBottomSheet`** as a substitute for width capping & scrolling (Flutter already wraps them in `DisplayFeatureSubScreen`).
 - **Never lock `SystemChrome.setPreferredOrientations` to portrait** on `shortestSide >= 600dp`.
 
 ---
@@ -96,24 +106,29 @@ Apply the Before/After patterns in [references/layout_migration_patterns.md](./r
 
 | Form Factor | Logical Size (approx.) | DisplayFeature / Padding |
 |---|---|---|
-| Galaxy Z Fold (cover) | `360 × 780` | none |
-| Galaxy Z Fold (inner portrait) | `690 × 829` | `Rect.fromLTWH(345, 0, 0, 829)`, `fold`, `postureHalfOpened` |
+| Flip cover / tiny Split View | `340 × 420` | none |
+| Slab iPhone / iPhone Pro | `393 × 852` / `402 × 874` | `top: 59–62, bottom: 34` |
+| Slab iPhone Pro Max | `440 × 956` | `top: 62, bottom: 34` |
 | Galaxy Z Flip (tabletop) | `412 × 915` | `Rect.fromLTWH(0, 457, 412, 0)`, `fold`, `postureHalfOpened` |
-| Pixel Fold (inner) | `840 × 700` | `Rect.fromLTWH(420, 0, 0, 700)`, `fold`, `postureHalfOpened` |
+| Galaxy Z Fold (book half-opened) | `740 × 840` | `Rect.fromLTWH(370, 0, 0, 840)`, `fold`, `postureHalfOpened` |
 | Surface Duo (flat spanned) | `700 × 840` | `Rect.fromLTWH(340, 0, 20, 840)`, `hinge`, `postureFlat` |
-| iPhone Duo (outer portrait / landscape) | `466 × 678` / `678 × 466` | `padding: right 85` (corner camera / status strip) |
-| iPhone Duo (inner portrait / landscape) | `669 × 951` / `951 × 669` | `Rect.fromLTWH(300, 0, 20, 951)`, `hinge`, `postureHalfOpened`, `padding: right 85` |
+| iPhone Duo (outer portrait / landscape) | `466 × 678` / `678 × 466` | `padding: right 85` (side status strip / corner camera) |
+| iPhone Duo (inner portrait / landscape) | `669 × 951` / `951 × 669` | `Rect.fromLTWH(455, 0, 40, 669)`, `fold`, `postureHalfOpened`, `padding: right 85` |
+| iPhone Duo (Split View half-window) | `475 × 669` | asymmetric `padding: right 84` (or `left 84`) |
+| Slab iPhone landscape / Android compact | `852 × 393` / `640 × 360` | symmetric `left/right 59, bottom 21` / none |
+| iPad Pro 13" / Android Tablet / DeX | `1032 × 1376` / `1280 × 800` | none (`isLargeScreen == true` at `>= 1200dp`) |
 
-### Navigation Bar vs. Navigation Rail Matrix (iPhone Duo & Slab Phones)
+### Navigation Bar vs. Navigation Rail Matrix
 
 | State | Chrome Type | Placement & Alignment |
 |---|---|---|
-| iPhone Duo outer portrait (`466×678`, side status strip) | `NavigationRail` | Inside status-bar column (`max(72, inset)`), `Alignment.bottomCenter` |
-| iPhone Duo outer landscape (`678×466`, side strip + corner camera) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of corner camera |
-| iPhone Duo inner landscape (`951×669`, side status strip) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of occlusions |
-| iPhone Duo inner unfolded portrait (`669×951`) | `BottomNavigationBar` | `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` (clear of hinge & `85dp` status strip) |
-| Slab iPhone portrait (`393×852`) | `BottomNavigationBar` | `FoldPaneConfiner` → `SafeArea(top: false, bottom: false)` → `Alignment.bottomCenter` |
+| iPhone Duo outer portrait (`466×678`) | `NavigationRail` | Inside status-bar column (`max(72, inset)`), `Alignment.bottomCenter` |
+| iPhone Duo outer landscape (`678×466`) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of corner camera |
+| iPhone Duo inner landscape (`951×669`) | `NavigationRail` | Inside status-bar column, `Alignment.bottomCenter`, padded clear of occlusions |
+| iPhone Duo inner unfolded portrait (`669×951`) | `BottomNavigationBar` | `FoldPaneConfiner` -> `SafeArea(top: false, bottom: false)` -> `Alignment.bottomCenter` |
+| Slab iPhone portrait (`393×852`) | `BottomNavigationBar` | `FoldPaneConfiner` -> `SafeArea(top: false, bottom: false)` -> `Alignment.bottomCenter` |
 | Slab iPhone landscape (`852×393`) | `NavigationRail` | Camera-free edge (`cameraCutoutEdge` opposite), `Alignment.center` |
+| Compact Android landscape (`640×360`, `>= 480dp`) | `NavigationRail` | Trailing edge (or camera-free side), `Alignment.center` |
 
 ---
 

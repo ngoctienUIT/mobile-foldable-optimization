@@ -2,11 +2,15 @@
 
 UIKit does not populate Flutter's `MediaQuery.displayFeatures` natively. Use a lightweight `EventChannel` (`FoldGeometryChannel.swift`) to stream discrete fold geometry from `FlutterViewController.view` to Dart (`FoldBridgeScope`).
 
-## 1. `Info.plist` Orientation Setup
+## 1. `Info.plist` & Xcode Target Configuration (`project.pbxproj`)
 
-Foldable iPhones (e.g. iPhone Duo) report `UIDevice.current.userInterfaceIdiom == .phone`. UIKit intersects `SystemChrome.setPreferredOrientations` with `UISupportedInterfaceOrientations`.
+Note: The iOS target directory may be `ios/Runner/` or a custom target name (e.g., `ios/<AppName>/`).
 
-In `ios/Runner/Info.plist`:
+### `Info.plist`
+
+Foldable iPhones (e.g. iPhone Duo) report `UIDevice.current.userInterfaceIdiom == .phone`, and the inner display ignores portrait-only locks in `UISupportedInterfaceOrientations`. UIKit intersects `SystemChrome.setPreferredOrientations` with `UISupportedInterfaceOrientations`.
+
+In `ios/<Target>/Info.plist`:
 - Include all 4 orientations in `UISupportedInterfaceOrientations` (matching `UISupportedInterfaceOrientations~ipad`), and let `FoldableOrientationPolicy.applyForView(View.of(context))` dynamically restrict slab phones and folded outer screens (`shortestSide < 600dp`) to 3-way rotation:
   ```xml
   <key>UISupportedInterfaceOrientations</key>
@@ -17,14 +21,39 @@ In `ios/Runner/Info.plist`:
       <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   ```
-- Avoid `<key>UIRequiresFullScreen</key><true/>` so split-view / multi-window resizing works cleanly.
+- Remove or avoid `<key>UIRequiresFullScreen</key><true/>` so Split View, Stage Manager, and multi-window resizing work cleanly.
+- Verify `UIScene` lifecycle is configured (required on iOS 27+ SDK / Flutter 3.41+): `UIApplicationSceneManifest` in `Info.plist` pointing to `SceneDelegate.swift`:
+  ```swift
+  import Flutter
+  import UIKit
 
-## 2. Native Bridge (`ios/Runner/FoldGeometryChannel.swift`)
+  class SceneDelegate: FlutterSceneDelegate {}
+  ```
+
+### Xcode Project (`ios/<Target>.xcodeproj/project.pbxproj`)
+
+- Update `TARGETED_DEVICE_FAMILY = "1,2";` across Debug, Release, and Profile build configurations (if previously `1` / iPhone-only) so large-screen / iPad / Duo inner display scaling does not letterbox.
+- **CRITICAL**: Register `FoldGeometryChannel.swift` in `ios/<Target>.xcodeproj/project.pbxproj` (`PBXBuildFile`, `PBXFileReference`, `PBXGroup`, and `PBXSourcesBuildPhase`). Creating the `.swift` file on disk alone will **not** compile it in Xcode.
+- Replace deprecated `UIScreen.main` in custom `AppDelegate.swift` code with `UIApplication.shared.connectedScenes`:
+  ```swift
+  private var activeScreen: UIScreen? {
+      let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen
+  }
+  ```
+
+## 2. Native Bridge (`ios/<Target>/FoldGeometryChannel.swift`)
 
 Key rules:
 1. Attach a transparent `FoldGeometryObserverView` (`isUserInteractionEnabled = false`) to `FlutterViewController.view` and emit on `layoutSubviews()`.
-2. Guard iOS 27.1+ APIs (`UIHingeInteraction`, `reservedRegions`, `verticalBarEdge`) with `#if compiler(>=6.4)` and `if #available(iOS 27.1, *)` so the file compiles cleanly on both Xcode 27.1+ and older Xcode toolchains.
+2. Guard iOS 27.1+ APIs (`UIHingeInteraction`, `reservedRegions`, `verticalBarEdge`) with `#if compiler(>=6.4)` and `if #available(iOS 27.1, *)` so the file compiles cleanly on both Xcode 27.1+ (verified against Xcode 27.3 / Swift 6.4.4 / iOS 27.3 SDK) and older Xcode toolchains. Check your local toolchain with `swift --version && xcrun --show-sdk-version --sdk iphoneos`; omit `#if compiler(>=6.4)` only if an Xcode 27.1 toolchain pairs Swift < 6.4 with the iOS 27.1+ SDK.
 3. **Never stream continuous `hinge.angle`**: guard `guard status != self.hingeStatus else { return }` and deduplicate `lastPayload` so folding does not trigger ~60Hz `setState` rebuilds in Dart.
+4. Keep `channelName` (`"app/fold_geometry"`) identical to `PlatformFoldGeometrySource.defaultChannelName` in Dart (optionally namespaced per app, e.g., `"<app>/fold_geometry"`).
+
+Detection behaviors in `snapshot()`:
+- **Slab phone filter**: `shortestSide < 450 || (longestSide / shortestSide) > 1.7` separates even Pro Max (`440×956`) from iPhone Duo (`466×678`, `669×951`).
+- **`verticalBarEdge` precedence**: `statusStripEdge ?? occlusionEdge ?? traitEdge` (`"left"` / `"right"` are physical edges; `"leading"` / `"trailing"` are logical edges that Dart flips in RTL via `verticalBarEdgeFor`).
+- **Landscape slab iPhone `cameraEdge`**: maps `.landscapeLeft` → `"right"` and `.landscapeRight` → `"left"` (falling back to `occlusionEdge`) so `NavigationRail` stays on the camera-free edge.
 
 ```swift
 import Flutter
@@ -349,3 +378,24 @@ private final class SinkBridge: NSObject, FlutterStreamHandler {
       return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
   ```
+
+### Verify Native iOS Wiring
+
+```bash
+plutil -lint ios/*/Info.plist
+grep -n "FoldGeometryChannel" ios/*.xcodeproj/project.pbxproj
+grep -n "TARGETED_DEVICE_FAMILY" ios/*.xcodeproj/project.pbxproj
+```
+
+## 4. Simulator Testing & App Store Connect Assets (iPhone Duo)
+
+- **Xcode 27.1+ / Device Hub**:
+  - **iPhone Duo Simulator**: use *Open / Close / Rotate / Fold* controls; drag the Home Indicator to either side to test **Split View** asymmetric insets (e.g., `left: 0, right: 84` and reversed).
+  - **iOS Resizable Simulator** & **iPhone Mirroring (macOS 27)**: resize continuously between min/max widths and heights.
+  - Apple's **App Resizability** check (`xcrun agent skills export`) inspects **native** Swift/ObjC/`Info.plist` only—it does not analyze Dart code.
+- **App Store Connect iPhone Duo Screenshots** (PNG/JPEG, **no alpha channel** — flatten RGBA exports from Figma before uploading):
+
+| Display | Portrait | Landscape |
+|---|---|---|
+| Outer (folded) | `1398 × 2034 px` | `2034 × 1398 px` |
+| Inner (unfolded) | `2007 × 2853 px` | `2853 × 2007 px` |
