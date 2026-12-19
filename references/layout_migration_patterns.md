@@ -25,13 +25,22 @@ void main() {
 }
 
 // Inside your root StatefulWidget hosting MaterialApp / MaterialApp.router:
-MediaQueryData? _lastMediaQuery;
+(Size, double, EdgeInsets, EdgeInsets)? _lastLayoutMetrics;
 
 builder: (BuildContext context, Widget? child) {
-  final MediaQueryData mediaQuery = MediaQuery.of(context);
-  if (_lastMediaQuery != mediaQuery) {
-    _lastMediaQuery = mediaQuery;
-    // Deduplicate orientation updates and read physical display size.
+  final Size size = MediaQuery.sizeOf(context);
+  final double dpr = MediaQuery.devicePixelRatioOf(context);
+  final EdgeInsets padding = MediaQuery.paddingOf(context);
+  final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
+  final (Size, double, EdgeInsets, EdgeInsets) metrics = (
+    size,
+    dpr,
+    padding,
+    viewPadding,
+  );
+  if (_lastLayoutMetrics != metrics) {
+    _lastLayoutMetrics = metrics;
+    // Deduplicate orientation updates and ignore keyboard viewInsets ticks.
     FoldableOrientationPolicy.applyForView(View.of(context));
   }
   return FoldBridgeScope(child: child!);
@@ -58,9 +67,10 @@ If migrating a codebase with a legacy static `AppScreens` / `wp()` / `hp()` help
 | Compact Android landscape (`640×360`, `width >= 480`) | Vertical `NavigationRail` | Trailing edge (or camera-free side), `Alignment.center` |
 
 ```dart
-// ✅ AFTER: reserve rail in BOTH padding AND viewPadding, handle Duo status strip & camera
-final MediaQueryData mediaQuery = MediaQuery.of(context);
-final EdgeInsets padding = mediaQuery.padding;
+// ✅ AFTER: use granular sizeOf/paddingOf in shell, isolate MediaQuery.of(ctx).copyWith
+//    inside a thin Builder around navigationShell so keyboard animations never rebuild nav chrome.
+final Size windowSize = MediaQuery.sizeOf(context);
+final EdgeInsets padding = MediaQuery.paddingOf(context);
 final NavigationRailEdge? railEdge = context.navigationRailEdge;
 final bool usesRail = railEdge != null;
 final bool railOnLeft = railEdge == NavigationRailEdge.left;
@@ -84,7 +94,7 @@ final double reservedRailSpace = railEdgeOffset + railWidth;
 final FoldGeometry? foldGeometry = context.foldGeometry;
 final bool usesStatusStripRail = usesRail &&
     FoldableBreakpoints.usesStatusStripRailOf(
-      mediaQuery.size,
+      windowSize,
       leftInset: padding.left,
       rightInset: padding.right,
       preferredEdge: foldGeometry?.verticalBarEdgeFor(
@@ -107,18 +117,18 @@ if (usesRail) {
   if (foldGeometry != null) {
     final double railLeft = railOnLeft
         ? railEdgeOffset
-        : mediaQuery.size.width - railEdgeOffset - railWidth;
+        : windowSize.width - railEdgeOffset - railWidth;
     final double railRight = railLeft + railWidth;
     for (final FoldRegion region in foldGeometry.regions) {
       if (region.isDivision || !region.isUsable) continue;
       if (region.rect.right <= railLeft || region.rect.left >= railRight) continue;
       hasVerticalOcclusion = true;
-      if (region.rect.center.dy < mediaQuery.size.height / 2) {
+      if (region.rect.center.dy < windowSize.height / 2) {
         railTopInset = math.max(railTopInset, region.rect.bottom);
       } else {
         railBottomInset = math.max(
           railBottomInset,
-          mediaQuery.size.height - region.rect.top,
+          windowSize.height - region.rect.top,
         );
       }
     }
@@ -132,26 +142,33 @@ if (usesRail) {
   }
 }
 
-// 1) Update BOTH padding and viewPadding so nested SafeArea widgets respect the rail.
-final MediaQueryData contentMq = usesRail
-    ? mediaQuery.copyWith(
-        padding: padding.copyWith(
-          bottom: padding.bottom,
-          left: railOnLeft ? math.max(padding.left, reservedRailSpace) : padding.left,
-          right: railOnLeft ? padding.right : math.max(padding.right, reservedRailSpace),
-        ),
-        viewPadding: mediaQuery.viewPadding.copyWith(
-          left: railOnLeft
-              ? math.max(mediaQuery.viewPadding.left, reservedRailSpace)
-              : mediaQuery.viewPadding.left,
-          right: railOnLeft
-              ? mediaQuery.viewPadding.right
-              : math.max(mediaQuery.viewPadding.right, reservedRailSpace),
-        ),
-      )
-    : mediaQuery.copyWith(
-        padding: padding.copyWith(bottom: math.max(padding.bottom, 85)),
-      );
+// 1) Update BOTH padding and viewPadding inside a thin Builder so only the branch
+//    sees keyboard viewInsets ticks while NavigationRail/BottomBar stay idle.
+final Widget content = Builder(
+  builder: (BuildContext ctx) {
+    final MediaQueryData mq = MediaQuery.of(ctx);
+    final MediaQueryData contentMq = usesRail
+        ? mq.copyWith(
+            padding: mq.padding.copyWith(
+              bottom: mq.padding.bottom,
+              left: railOnLeft ? math.max(mq.padding.left, reservedRailSpace) : mq.padding.left,
+              right: railOnLeft ? mq.padding.right : math.max(mq.padding.right, reservedRailSpace),
+            ),
+            viewPadding: mq.viewPadding.copyWith(
+              left: railOnLeft
+                  ? math.max(mq.viewPadding.left, reservedRailSpace)
+                  : mq.viewPadding.left,
+              right: railOnLeft
+                  ? mq.viewPadding.right
+                  : math.max(mq.viewPadding.right, reservedRailSpace),
+            ),
+          )
+        : mq.copyWith(
+            padding: mq.padding.copyWith(bottom: math.max(mq.padding.bottom, 85)),
+          );
+    return MediaQuery(data: contentMq, child: navigationShell);
+  },
+);
 
 // 2) Render rail or confined bottom bar with stable keys.
 final Widget chrome = usesRail
@@ -399,6 +416,7 @@ Keep a **single widget tree** (`LayoutBuilder` -> `Stack` -> `AnimatedPositioned
      );
      ```
    - **Critical guard**: guard any side-pane width clamping with `context.separatingHorizontalFeature == null` so a wide tabletop bottom pane is never squeezed to `300dp`.
+   - **Performance**: resolve geometry using granular `sizeOf` / `paddingOf` / `displayFeaturesOf` and isolate `MediaQuery.of(ctx).copyWith(...)` inside a thin `Builder` wrapping the controls pane so keyboard animations never rebuild the outer `Stack` or canvas.
 
 2. **Side-pane + vertical separating hinge** (`useSidePane && hinge != null`):
    - Controls pane occupies the left side up to `hinge.bounds.left` (when `hingeLeft >= minControlPaneWidth && rightUsableWidth >= 200`), stripping right padding and filtering `displayFeatures` with `FoldPaneConfiner.remainingFeaturesFor`.
@@ -489,24 +507,48 @@ Flutter already wraps these routes in `DisplayFeatureSubScreen`.
 These **bypass** `DisplayFeatureSubScreen`. Always confine anchored popups to the anchor's side of `context.separatingVerticalFeature`:
 
 ```dart
-final MediaQueryData media = MediaQuery.of(context);
+final Size size = MediaQuery.sizeOf(context);
+final EdgeInsets padding = MediaQuery.paddingOf(context);
 final DisplayFeature? hinge = context.separatingVerticalFeature;
-double leftInset = 16 + media.padding.left;
-double rightInset = 16 + media.padding.right;
+double leftInset = 16 + padding.left;
+double rightInset = 16 + padding.right;
 
 if (hinge != null) {
-  final double leftPane = math.max(0, hinge.bounds.left - media.padding.left);
-  final double rightPane = math.max(0, media.size.width - media.padding.right - hinge.bounds.right);
+  final double leftPane = math.max(0, hinge.bounds.left - padding.left);
+  final double rightPane = math.max(0, size.width - padding.right - hinge.bounds.right);
   final bool useRight = anchorRect != null
       ? anchorRect.center.dx >= hinge.bounds.center.dx
       : rightPane >= leftPane;
   if (useRight && rightPane >= FoldableBreakpoints.minPaneWidth) {
     leftInset = hinge.bounds.right + 16;
   } else if (!useRight && leftPane >= FoldableBreakpoints.minPaneWidth) {
-    rightInset = (media.size.width - hinge.bounds.left) + 16;
+    rightInset = (size.width - hinge.bounds.left) + 16;
   }
 }
+
+// Clamp top on short landscape screens so top + bottomInset never exceeds height:
+const double minPopupHeight = 160;
+final double minTop = padding.top + 8;
+final double bottomInset = 16 + padding.bottom;
+final double availableHeight = math.max(0.0, size.height - minTop - bottomInset);
+final double maxTop = math.max(
+  minTop,
+  size.height - bottomInset - math.min(minPopupHeight, availableHeight),
+);
+final double? anchorTop = anchorRect != null ? anchorRect.bottom + 8 : null;
+final double top = (anchorTop ?? size.height * 0.2).clamp(minTop, maxTop);
+final double maxHeight = math.max(
+  math.min(minPopupHeight, availableHeight),
+  size.height - top - bottomInset,
+);
 ```
+
+### `OverlayPortal` Anchored Dropdowns
+
+`OverlayPortal` menus also bypass `DisplayFeatureSubScreen`. Read `paddingOf`, `viewInsetsOf`, and `separatingVerticalFeature`, then clamp horizontal bounds `[minX, maxX]` and vertical flip space:
+- Start from `minX = margin + padding.left`, `maxX = size.width - margin - padding.right`.
+- If `verticalHinge != null`, clamp `minX` or `maxX` to the anchor's side of the hinge (when that side fits `min(menuWidth, minPaneWidth)`).
+- Compute `spaceBelow` against `size.height - margin - math.max(padding.bottom, viewInsets.bottom)` so menus flip above the anchor when the keyboard or home indicator is active.
 
 ### Tabletop Modal / Media Stack Adaptation
 

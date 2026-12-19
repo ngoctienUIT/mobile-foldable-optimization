@@ -559,6 +559,64 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'FoldPaneConfiner skips confining when usable pane width is below minPaneWidth and ignores keyboard viewInsets shifts',
+    (WidgetTester tester) async {
+      const Key childKey = Key('usable_guard_child');
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(520, 800);
+      tester.view.padding = const FakeViewPadding(right: 85);
+      tester.view.displayFeatures = const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(220, 0, 20, 800),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ];
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _testApp(const FoldPaneConfiner(child: SizedBox.expand(key: childKey))),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(childKey)).left, 0);
+      expect(tester.getRect(find.byKey(childKey)).width, 520);
+
+      // With a wide window, verify keyboard viewInsets ticks preserve pane bounds.
+      double? seenInset;
+      tester.view.physicalSize = const Size(700, 840);
+      tester.view.padding = FakeViewPadding.zero;
+      tester.view.displayFeatures = const <DisplayFeature>[
+        DisplayFeature(
+          bounds: Rect.fromLTWH(340, 0, 20, 840),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        ),
+      ];
+      await tester.pumpWidget(
+        _testApp(
+          FoldPaneConfiner(
+            child: Builder(
+              builder: (BuildContext context) {
+                seenInset = MediaQuery.viewInsetsOf(context).bottom;
+                return const SizedBox.expand(key: childKey);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(childKey)).left, 360);
+      expect(seenInset, 0);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      expect(seenInset, 300);
+      expect(tester.getRect(find.byKey(childKey)).left, 360);
+      expect(tester.getRect(find.byKey(childKey)).width, 340);
+    },
+  );
 }
 
 class _TestFoldSource implements FoldGeometrySource {

@@ -42,10 +42,5 @@ Test across **API 36 and API 37** using Android Studio emulators:
 
 Posture controls:
 - **Android Studio UI**: **Extended Controls (`...`) → Virtual Sensors → Hinge Angle** or the toolbar posture selector (`Folded`, `Half-opened`, `Flat`).
-- **ADB** (on supported emulator images):
-  ```bash
-  adb shell cmd device_state print-states
-  adb shell cmd device_state state 2   # half-opened / flat depending on AVD
-  ```
 
 Target **Google Play Adaptive App Quality Tier 2** (no letterboxing, no compat mode, state preserved across fold/unfold/resize, keyboard/stylus/mouse friendly).

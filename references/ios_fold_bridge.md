@@ -53,6 +53,8 @@ Key rules:
 Detection behaviors in `snapshot()`:
 - **Slab phone filter**: `shortestSide < 450 || (longestSide / shortestSide) > 1.7` separates even Pro Max (`440×956`) from iPhone Duo (`466×678`, `669×951`).
 - **`verticalBarEdge` precedence**: `statusStripEdge ?? occlusionEdge ?? traitEdge` (`"left"` / `"right"` are physical edges; `"leading"` / `"trailing"` are logical edges that Dart flips in RTL via `verticalBarEdgeFor`).
+- **Centered occlusion filter**: ignore `.occlusion` regions within `15%` of horizontal center (`abs(frame.midX - view.bounds.midX) <= view.bounds.width * 0.15`) so a centered Dynamic Island or notch is never misclassified as `"right"`.
+- **Safe-area & window observer hooks**: override `safeAreaInsetsDidChange()` and `didMoveToWindow()` on `FoldGeometryObserverView` so iPhone Duo status-strip shifts, Split View inset changes, or late window attachment always emit.
 - **Landscape slab iPhone `cameraEdge`**: maps `.landscapeLeft` → `"right"` and `.landscapeRight` → `"left"` (falling back to `occlusionEdge`) so `NavigationRail` stays on the camera-free edge.
 
 ```swift
@@ -78,6 +80,16 @@ private final class FoldGeometryObserverView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        onLayout?()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        onLayout?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
         onLayout?()
     }
 }
@@ -246,7 +258,8 @@ final class FoldGeometryChannel {
                     if isDivision, frame.width > 0 || frame.height > 0 {
                         hasDivisionRegion = true
                     } else if !isDivision, region.isActive, frame.width > 0, frame.height > 0, view.bounds.width > 0 {
-                        if occlusionEdge == nil {
+                        let centerOffset = abs(frame.midX - view.bounds.midX)
+                        if centerOffset > view.bounds.width * 0.15, occlusionEdge == nil {
                             occlusionEdge = frame.midX >= view.bounds.midX ? "right" : "left"
                         }
                     }

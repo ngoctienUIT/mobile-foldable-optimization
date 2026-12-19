@@ -10,8 +10,12 @@ Install via [skills.sh](https://skills.sh) into your project or globally for Cla
 # Project-scoped (recommended for team sharing)
 npx skills add ngoctienUIT/flutter-foldable-optimization
 
+# Explicit GitHub URL
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization
+
 # Global (all projects)
 npx skills add ngoctienUIT/flutter-foldable-optimization -g
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization -g
 ```
 
 ## Example Prompts

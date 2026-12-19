@@ -335,11 +335,19 @@ class _FoldBridgeScopeState extends State<FoldBridgeScope> {
     if (oldWidget.source != widget.source) _subscribe();
   }
 
+  bool get _isInactivePlatform => widget.source == null && !Platform.isIOS;
+
   void _subscribe() {
     _subscription?.cancel();
     _subscription = null;
     unawaited(_ownedSource?.dispose());
     _ownedSource = null;
+
+    if (_isInactivePlatform) {
+      _geometry = FoldGeometry.empty;
+      _displayFeatures = const <DisplayFeature>[];
+      return;
+    }
 
     final FoldGeometrySource source =
         widget.source ?? (_ownedSource = PlatformFoldGeometrySource());
@@ -365,6 +373,12 @@ class _FoldBridgeScopeState extends State<FoldBridgeScope> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isInactivePlatform) {
+      return FoldGeometryScope(
+        geometry: FoldGeometry.empty,
+        child: widget.child,
+      );
+    }
     final MediaQueryData mediaQuery = MediaQuery.of(context);
     final MediaQueryData resolved =
         _displayFeatures.isNotEmpty && mediaQuery.displayFeatures.isEmpty
@@ -1070,56 +1084,76 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
 
   @override
   Widget build(BuildContext context) {
-    final MediaQueryData mq = MediaQuery.of(context);
+    final Size windowSize = MediaQuery.sizeOf(context);
+    final EdgeInsets padding = MediaQuery.paddingOf(context);
+    final List<DisplayFeature> displayFeatures = MediaQuery.displayFeaturesOf(
+      context,
+    );
     final DisplayFeature? feature = context.separatingVerticalFeature;
 
     EdgeInsets targetPadding = EdgeInsets.zero;
-    MediaQueryData targetMq = mq;
+    Size? overrideSize;
+    bool stripLeft = false;
+    bool stripRight = false;
+    List<DisplayFeature>? overrideDisplayFeatures;
 
     if (feature != null) {
-      final double windowWidth = mq.size.width;
+      final double windowWidth = windowSize.width;
       final double rightWidth = math.max(0, windowWidth - feature.bounds.right);
       final double leftWidth = math.max(0, feature.bounds.left);
-      final double rightUsable = math.max(0, rightWidth - mq.padding.right);
-      final double leftUsable = math.max(0, leftWidth - mq.padding.left);
+      final double rightUsable = math.max(0, rightWidth - padding.right);
+      final double leftUsable = math.max(0, leftWidth - padding.left);
       final bool useRightPane = rightUsable >= leftUsable;
       final double paneWidth = useRightPane ? rightWidth : leftWidth;
-      if (paneWidth >= FoldableBreakpoints.minPaneWidth) {
+      final double usablePaneWidth = useRightPane ? rightUsable : leftUsable;
+      if (usablePaneWidth >= FoldableBreakpoints.minPaneWidth) {
         final double paneLeft = useRightPane ? feature.bounds.right : 0;
-        final List<DisplayFeature> remaining =
-            FoldPaneConfiner.remainingFeaturesFor(
-              mq.displayFeatures,
-              consumed: feature,
-              shiftX: paneLeft,
-              paneWidth: paneWidth,
-            );
+        overrideDisplayFeatures = FoldPaneConfiner.remainingFeaturesFor(
+          displayFeatures,
+          consumed: feature,
+          shiftX: paneLeft,
+          paneWidth: paneWidth,
+        );
         targetPadding = useRightPane
             ? EdgeInsets.only(left: feature.bounds.right)
             : EdgeInsets.only(
                 right: math.max(0, windowWidth - feature.bounds.left),
               );
-        targetMq = mq.copyWith(
-          size: Size(paneWidth, mq.size.height),
-          padding: mq.padding.copyWith(
-            left: useRightPane ? 0 : mq.padding.left,
-            right: useRightPane ? mq.padding.right : 0,
-          ),
-          viewPadding: mq.viewPadding.copyWith(
-            left: useRightPane ? 0 : mq.viewPadding.left,
-            right: useRightPane ? mq.viewPadding.right : 0,
-          ),
-          displayFeatures: remaining,
-        );
+        overrideSize = Size(paneWidth, windowSize.height);
+        stripLeft = useRightPane;
+        stripRight = !useRightPane;
       }
     }
 
-    _syncAnimation(context, targetPadding, mq.size.width);
+    _syncAnimation(context, targetPadding, windowSize.width);
 
     return AnimatedBuilder(
       animation: _curved,
-      child: MediaQuery(data: targetMq, child: widget.child),
+      child: Builder(
+        builder: (BuildContext ctx) {
+          final MediaQueryData mq = MediaQuery.of(ctx);
+          final MediaQueryData resolved = overrideSize == null
+              ? mq
+              : mq.copyWith(
+                  size: overrideSize,
+                  padding: mq.padding.copyWith(
+                    left: stripLeft ? 0 : mq.padding.left,
+                    right: stripRight ? 0 : mq.padding.right,
+                  ),
+                  viewPadding: mq.viewPadding.copyWith(
+                    left: stripLeft ? 0 : mq.viewPadding.left,
+                    right: stripRight ? 0 : mq.viewPadding.right,
+                  ),
+                  displayFeatures: overrideDisplayFeatures,
+                );
+          return MediaQuery(data: resolved, child: widget.child);
+        },
+      ),
       builder: (context, child) {
-        return Padding(padding: _effectivePadding(mq.size.width), child: child);
+        return Padding(
+          padding: _effectivePadding(windowSize.width),
+          child: child,
+        );
       },
     );
   }

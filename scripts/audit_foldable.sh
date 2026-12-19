@@ -173,7 +173,7 @@ echo "[4/10] Static / Non-Reactive Sizing & Device Assumptions (lib/)"
 if [ -d "lib" ]; then
   SCREENUTIL=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "ScreenUtilInit|ScreenUtil\(\)|[0-9]\.(w|h|sp|r)\b" lib/ 2>/dev/null | grep -v "\.g\.dart" | grep -v "\.freezed\.dart" || true)
   WPHP=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(wp|hp)\(" lib/ 2>/dev/null | grep -v "\.g\.dart" || true)
-  MQ_SIZE=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "MediaQuery\.of\([^)]*\)\.size|window\.physicalSize" lib/ 2>/dev/null || true)
+  MQ_SIZE=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "MediaQuery\.of\([^)]*\)\.(size|viewInsets)|window\.physicalSize" lib/ 2>/dev/null || true)
   HARD_RATIO=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "width\s*/\s*(375|390|393|414|430)\b|height\s*>\s*(7[0-9]{2}|8[0-9]{2})\b" lib/ 2>/dev/null || true)
   if [ -n "$SCREENUTIL" ]; then
     print_hits "flutter_screenutil usage (can over-scale 2x+ on unfolded screens unless clamped):" "$SCREENUTIL" 1
@@ -229,11 +229,11 @@ fi
 echo ""
 echo "[7/10] Raw Overlays, Dialogs & Bottom Sheets (lib/)"
 if [ -d "lib" ]; then
-  OVERLAYS=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\bOverlayEntry\b|\bshowGeneralDialog\b" lib/ 2>/dev/null || true)
+  OVERLAYS=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(OverlayEntry|OverlayPortal|showGeneralDialog)\b" lib/ 2>/dev/null || true)
   if [ -n "$OVERLAYS" ]; then
-    print_hits "Raw OverlayEntry / showGeneralDialog (must manually confine clear of separating hinges):" "$OVERLAYS" 1
+    print_hits "Raw OverlayEntry / OverlayPortal / showGeneralDialog (must manually confine clear of safe areas & hinges):" "$OVERLAYS" 1
   else
-    echo "  [OK] No raw OverlayEntry or showGeneralDialog found"
+    echo "  [OK] No raw OverlayEntry, OverlayPortal, or showGeneralDialog found"
   fi
   MODAL_COUNT=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(showDialog|showModalBottomSheet)\b" lib/ 2>/dev/null | wc -l | tr -d ' ' || true)
   echo "  [INFO] showDialog / showModalBottomSheet call sites to review for width caps & scrollability: ${MODAL_COUNT:-0}"
@@ -242,7 +242,19 @@ fi
 echo ""
 echo "[8/10] Image Cache Sizing During Resize (lib/)"
 if [ -d "lib" ]; then
-  UNQUANTIZED=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool -A2 "cache(Width|Height):" lib/ 2>/dev/null | grep "devicePixelRatio" | grep -v "quantizedCacheExtent" || true)
+  UNQUANTIZED=$(find lib -name '*.dart' ! -path '*/build/*' ! -path '*/.dart_tool/*' -print0 | xargs -0 awk '
+    /cache(Width|Height):/ { block = $0; left = 3; next }
+    left > 0 {
+      block = block " " $0
+      left--
+      if (left == 0 || /\),|,/) {
+        if (block ~ /devicePixelRatio/ && block !~ /quantizedCacheExtent/) {
+          print FILENAME ":" NR ": " block
+        }
+        left = 0
+      }
+    }
+  ' 2>/dev/null || true)
   if [ -n "$UNQUANTIZED" ]; then
     print_hits "Unquantized cacheWidth/cacheHeight using devicePixelRatio (use quantizedCacheExtent):" "$UNQUANTIZED" 1
   else

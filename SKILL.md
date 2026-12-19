@@ -90,13 +90,14 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Keep a stable widget tree** across postures (`LayoutBuilder` / `AnimatedPositioned` / `KeyedSubtree`) and wrap discrete structural changes in `AdaptiveLayoutTransition` so scroll offsets and controllers survive fold/unfold transitions.
 - **Quantize image cache dimensions** with `FoldableMotion.quantizedCacheExtent` during resize animations.
 - **Drive `FoldableOrientationPolicy` from `view.display`** (physical display), never window size, so Split View / Stage Manager never locks rotation.
-- **Use granular `MediaQuery` aspects** (`sizeOf`, `paddingOf`, `displayFeaturesOf`) in consumers; reserve `MediaQuery.of` for `copyWith` wrappers.
-- **Register `FoldGeometryChannel.swift` in `project.pbxproj`** when adding it on iOS.
+- **Use granular `MediaQuery` aspects** (`sizeOf`, `paddingOf`, `viewPaddingOf`, `viewInsetsOf`, `displayFeaturesOf`) in consumers. Isolate `MediaQuery.of(ctx).copyWith(...)` inside a thin inner `Builder` wrapping only the child subtree so 60–120Hz keyboard animations never rebuild root/nav/confiner chrome.
+- **Check `usablePaneWidth >= minPaneWidth`** (after subtracting safe-area insets) before confining across a vertical hinge, and keep `OverlayPortal` dropdowns clear of both safe-area strips and separating hinges.
+- **Register `FoldGeometryChannel.swift` in `project.pbxproj`** when adding it on iOS, override `safeAreaInsetsDidChange()` / `didMoveToWindow()`, and filter centered cutouts (`abs(frame.midX - view.bounds.midX) > view.bounds.width * 0.15`).
 
 ### MUST NOT DO
 - **Never stream continuous `hinge.angle` from iOS**: only emit when discrete `hinge.status` or layout regions change, and cache `toDisplayFeatures()` in `FoldBridgeScope`.
 - **Never branch layout on `OrientationBuilder`, `MediaQuery.orientationOf`, or `Platform.isIOS`/`isTablet`**.
-- **Never leave centered `BottomNavigationBar` or raw `OverlayEntry` unconfined** in book posture.
+- **Never leave centered `BottomNavigationBar`, `OverlayPortal` dropdown, or raw `OverlayEntry` unconfined** in book posture or under an `85dp` side status strip.
 - **Never double-confine `showDialog` / `showModalBottomSheet`** as a substitute for width capping & scrolling (Flutter already wraps them in `DisplayFeatureSubScreen`).
 - **Never lock `SystemChrome.setPreferredOrientations` to portrait** on `shortestSide >= 600dp`.
 
