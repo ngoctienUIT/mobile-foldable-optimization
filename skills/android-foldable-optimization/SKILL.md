@@ -122,9 +122,9 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 - **Project-scoped** (recommended for team sharing):
   ```bash
-  npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill android-foldable-optimization
+  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill android-foldable-optimization
   ```
 - **Global**:
   ```bash
-  npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill android-foldable-optimization -g
+  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill android-foldable-optimization -g
   ```

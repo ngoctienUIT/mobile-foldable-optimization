@@ -18,34 +18,34 @@ Install the specific skill for your platform via [skills.sh](https://skills.sh) 
 ### List Available Skills
 
 ```bash
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --list
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --list
 ```
 
 ### Install by Platform (Project-Scoped)
 
 ```bash
 # Flutter
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization
 
 # Native Android (Kotlin / Compose / Views)
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill android-foldable-optimization
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill android-foldable-optimization
 
 # Native iOS (Swift / SwiftUI / UIKit)
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill ios-foldable-optimization
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill ios-foldable-optimization
 
 # React Native / Expo
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill react-native-foldable-optimization
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill react-native-foldable-optimization
 ```
 
 ### Global Install (`-g`)
 
-Add `-g` to any command above (or use the `ngoctienUIT/flutter-foldable-optimization` shorthand) to install across all projects:
+Add `-g` to any command above (or use the `ngoctienUIT/mobile-foldable-optimization` shorthand) to install across all projects:
 
 ```bash
-npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization -g
-npx skills add ngoctienUIT/flutter-foldable-optimization --skill android-foldable-optimization -g
-npx skills add ngoctienUIT/flutter-foldable-optimization --skill ios-foldable-optimization -g
-npx skills add ngoctienUIT/flutter-foldable-optimization --skill react-native-foldable-optimization -g
+npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization -g
+npx skills add ngoctienUIT/mobile-foldable-optimization --skill android-foldable-optimization -g
+npx skills add ngoctienUIT/mobile-foldable-optimization --skill ios-foldable-optimization -g
+npx skills add ngoctienUIT/mobile-foldable-optimization --skill react-native-foldable-optimization -g
 ```
 
 ## Example Prompts

@@ -135,6 +135,15 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 ## Installing in Another Project
 
-Copy `.agents/skills/flutter-foldable-optimization/` to:
-- **Project-scoped** (recommended for team sharing): `<other_project>/.agents/skills/flutter-foldable-optimization/`
-- **Machine-global**: `~/.gemini/config/skills/flutter-foldable-optimization/`
+- **Project-scoped** (recommended for team sharing):
+  ```bash
+  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization
+  ```
+- **Global**:
+  ```bash
+  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization -g
+  ```
+
+Or copy `.agents/skills/flutter-foldable-optimization/` manually to:
+- `<other_project>/.agents/skills/flutter-foldable-optimization/`
+- `~/.gemini/config/skills/flutter-foldable-optimization/`
