@@ -1,43 +1,100 @@
-# Flutter Foldable & Dual-Screen Optimization
+# Mobile Foldable & Large-Screen Optimization Skills
 
-An Agent Skill for auditing, migrating, and optimizing Flutter apps for foldable and dual-screen devices (Galaxy Z Fold/Flip, Pixel Fold, Surface Duo, iPhone Duo/Fold).
+A multi-skill [skills.sh](https://skills.sh) repository providing 4 standalone Agent Skills for auditing, migrating, and optimizing mobile apps for foldable, dual-screen, and large-screen devices (Galaxy Z Fold/Flip/Tri-Fold, Pixel Fold, Surface Duo, iPhone Duo/Fold, iPad, Android tablets, Split View, and DeX).
+
+## Available Skills
+
+| Skill | Platform / Stack | Key Coverage | Install Flag |
+|---|---|---|---|
+| [flutter-foldable-optimization](./skills/flutter-foldable-optimization/SKILL.md) | Flutter (Dart + Android/iOS) | `DisplayFeature`, `FoldBridgeScope`, `FoldGeometryChannel.swift`, `FoldPaneConfiner`, adaptive `NavigationRail` | `--skill flutter-foldable-optimization` |
+| [android-foldable-optimization](./skills/android-foldable-optimization/SKILL.md) | Native Android (Kotlin, Compose & Views) | Jetpack WindowManager `FoldingFeature`, Android 16/17 (API 36/37), `NavigationSuiteScaffold`, `ListDetailPaneScaffold` | `--skill android-foldable-optimization` |
+| [ios-foldable-optimization](./skills/ios-foldable-optimization/SKILL.md) | Native iOS (Swift, SwiftUI & UIKit) | iOS 27.1+ `UIHingeInteraction`, `reservedRegions`, `verticalBarEdge`, `UIScene`, `UILayoutGuide`, iPhone Duo | `--skill ios-foldable-optimization` |
+| [react-native-foldable-optimization](./skills/react-native-foldable-optimization/SKILL.md) | React Native & Expo (TypeScript) | `useWindowDimensions`, Kotlin/Swift fold bridges, `FoldableProvider`, `FlatList` `numColumns`, adaptive rail | `--skill react-native-foldable-optimization` |
 
 ## Installation
 
-Install via [skills.sh](https://skills.sh) into your project or globally for Claude Code, Cursor, Codex, Antigravity, Gemini CLI, and other compatible coding agents:
+Install the specific skill for your platform via [skills.sh](https://skills.sh) (supports Claude Code, Cursor, Codex, Antigravity, Gemini CLI, and other compatible agents):
+
+### List Available Skills
 
 ```bash
-# Project-scoped (recommended for team sharing)
-npx skills add ngoctienUIT/flutter-foldable-optimization
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --list
+```
 
-# Explicit GitHub URL
+### Install by Platform (Project-Scoped)
+
+```bash
+# Flutter
 npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization
 
-# Global (all projects)
-npx skills add ngoctienUIT/flutter-foldable-optimization -g
+# Native Android (Kotlin / Compose / Views)
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill android-foldable-optimization
+
+# Native iOS (Swift / SwiftUI / UIKit)
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill ios-foldable-optimization
+
+# React Native / Expo
+npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill react-native-foldable-optimization
+```
+
+### Global Install (`-g`)
+
+Add `-g` to any command above (or use the `ngoctienUIT/flutter-foldable-optimization` shorthand) to install across all projects:
+
+```bash
 npx skills add https://github.com/ngoctienuit/flutter-foldable-optimization --skill flutter-foldable-optimization -g
+npx skills add ngoctienUIT/flutter-foldable-optimization --skill android-foldable-optimization -g
+npx skills add ngoctienUIT/flutter-foldable-optimization --skill ios-foldable-optimization -g
+npx skills add ngoctienUIT/flutter-foldable-optimization --skill react-native-foldable-optimization -g
 ```
 
 ## Example Prompts
 
-- *"Audit this Flutter app for foldable and dual-screen readiness."*
-- *"Migrate our `BottomNavigationBar` to adapt into a `NavigationRail` on unfolded screens and confine single-pane pages clear of the hinge."*
-- *"Add iOS fold geometry bridging (`FoldGeometryChannel.swift`) and widget tests covering book and tabletop postures."*
+- **Flutter**: *"Audit this Flutter app for foldable readiness and add `FoldBridgeScope` + `FoldPaneConfiner`."*
+- **Android**: *"Audit this Android app for API 36/37 resizability, migrate bottom navigation to `NavigationSuiteScaffold`, and handle separating `FoldingFeature`s."*
+- **iOS**: *"Prepare this SwiftUI/UIKit app for iPhone Duo with `UIHingeInteraction`, `UIScene`, and hinge-safe `FoldPaneConfiner`."*
+- **React Native**: *"Replace `Dimensions.get('window')` with `useWindowDimensions()`, add native fold geometry bridges, and make `FlatList` adaptive across foldables."*
 
-## Contents
+## Repository Structure
 
 ```text
 .
-├── SKILL.md                                      # Skill definition & 5-phase migration workflow
-├── scripts/
-│   └── audit_foldable.sh                         # Audits manifests, plists, sizing, hinges, nav, overlays, tests
-├── references/
-│   ├── android_platform_setup.md                 # AndroidManifest.xml flags & emulator posture commands
-│   ├── ios_fold_bridge.md                        # Info.plist, FoldGeometryChannel.swift, AppDelegate wiring
-│   ├── foldable_core.dart                        # Zero-dependency breakpoints, orientation, bridge, FoldPaneConfiner
-│   └── layout_migration_patterns.md              # Before/After recipes for root, nav, panes, tabletop, overlays
-└── examples/
-    └── foldable_widget_test_template.dart        # Widget test suite covering all postures & state preservation
+├── LICENSE
+├── README.md
+└── skills/
+    ├── flutter-foldable-optimization/
+    │   ├── SKILL.md
+    │   ├── scripts/audit_foldable.sh
+    │   ├── references/
+    │   │   ├── android_platform_setup.md
+    │   │   ├── foldable_core.dart
+    │   │   ├── ios_fold_bridge.md
+    │   │   └── layout_migration_patterns.md
+    │   └── examples/foldable_widget_test_template.dart
+    ├── android-foldable-optimization/
+    │   ├── SKILL.md
+    │   ├── scripts/audit_android_foldable.sh
+    │   ├── references/
+    │   │   ├── manifest_and_gradle_setup.md
+    │   │   ├── foldable_core.kt
+    │   │   └── layout_migration_patterns.md
+    │   └── examples/FoldableLayoutTestTemplate.kt
+    ├── ios-foldable-optimization/
+    │   ├── SKILL.md
+    │   ├── scripts/audit_ios_foldable.sh
+    │   ├── references/
+    │   │   ├── xcode_and_plist_setup.md
+    │   │   ├── FoldableCore.swift
+    │   │   └── layout_migration_patterns.md
+    │   └── examples/FoldableLayoutTestsTemplate.swift
+    └── react-native-foldable-optimization/
+        ├── SKILL.md
+        ├── scripts/audit_rn_foldable.sh
+        ├── references/
+        │   ├── native_platform_bridges.md
+        │   ├── foldableCore.tsx
+        │   └── layout_migration_patterns.md
+        └── examples/foldableLayout.test.tsx
 ```
 
 ## License

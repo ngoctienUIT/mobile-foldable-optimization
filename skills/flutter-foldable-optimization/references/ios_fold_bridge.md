@@ -54,7 +54,7 @@ Detection behaviors in `snapshot()`:
 - **Slab phone filter**: `shortestSide < 450 || (longestSide / shortestSide) > 1.7` separates even Pro Max (`440×956`) from iPhone Duo (`466×678`, `669×951`).
 - **`verticalBarEdge` precedence**: `statusStripEdge ?? occlusionEdge ?? traitEdge` (`"left"` / `"right"` are physical edges; `"leading"` / `"trailing"` are logical edges that Dart flips in RTL via `verticalBarEdgeFor`).
 - **Centered occlusion filter**: ignore `.occlusion` regions within `15%` of horizontal center (`abs(frame.midX - view.bounds.midX) <= view.bounds.width * 0.15`) so a centered Dynamic Island or notch is never misclassified as `"right"`.
-- **Safe-area & window observer hooks**: override `safeAreaInsetsDidChange()` and `didMoveToWindow()` on `FoldGeometryObserverView` so iPhone Duo status-strip shifts, Split View inset changes, or late window attachment always emit.
+- **Safe-area & window observer hooks**: override `safeAreaInsetsDidChange()` and `didMoveToWindow()` on `FoldGeometryObserverView` so iPhone Duo status-strip shifts, Split View inset changes, or late window attachment always emit. Assign `observerView = observer` **before** `view.addSubview(observer)` and set `observer.onLayout` **after** `addSubview` and hinge/trait registration so synchronous UIKit callbacks cannot recurse back into `attachIfNeeded()`.
 - **Landscape slab iPhone `cameraEdge`**: maps `.landscapeLeft` → `"right"` and `.landscapeRight` → `"left"` (falling back to `occlusionEdge`) so `NavigationRail` stays on the camera-free edge.
 
 ```swift
@@ -151,9 +151,8 @@ final class FoldGeometryChannel {
         observedView = view
 
         let observer = FoldGeometryObserverView(frame: view.bounds)
-        observer.onLayout = { [weak self] in self?.emit() }
-        view.addSubview(observer)
         observerView = observer
+        view.addSubview(observer)
 
         #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
@@ -178,6 +177,7 @@ final class FoldGeometryChannel {
         }
         #endif
 
+        observer.onLayout = { [weak self] in self?.emit() }
         observer.setNeedsLayout()
         emit(force: true)
     }
