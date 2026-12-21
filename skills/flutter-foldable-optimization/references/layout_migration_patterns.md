@@ -1,10 +1,12 @@
 # Layout Migration Patterns (Before -> After)
 
-Use these patterns when migrating a Flutter app built only for slab phones. Every example uses only `flutter/widgets.dart`, `flutter/material.dart`, `flutter/services.dart`, and `foldable_core.dart`.
+Use these patterns when migrating a Flutter app built only for slab phones. Every example uses only `flutter/widgets.dart`, `flutter/material.dart`, `flutter/services.dart`, `foldable_core.dart`, and `foldable_layouts.dart`.
+
+**Contents**: 1 Root & routes · 2 Navigation shell · 3 Single-pane & forms · 4 Two columns, grids, sticky bars · 5 Canvas + controls · 6 Scaling & images · 7 Dialogs, sheets, overlays · 8 Short windows & keyboard
 
 ---
 
-## 1. App Root Wiring & Legacy Screen Helpers (`main.dart` / `app.dart`)
+## 1. App Root, Routes & Legacy Screen Helpers (`main.dart` / `app.dart` / router)
 
 ```dart
 // ❌ BEFORE: locked portrait, no edge-to-edge, no iOS fold bridge
@@ -24,32 +26,39 @@ void main() {
   runApp(const MyApp());
 }
 
-// Inside your root StatefulWidget hosting MaterialApp / MaterialApp.router:
-(Size, double, EdgeInsets, EdgeInsets)? _lastLayoutMetrics;
-
-builder: (BuildContext context, Widget? child) {
-  final Size size = MediaQuery.sizeOf(context);
-  final double dpr = MediaQuery.devicePixelRatioOf(context);
-  final EdgeInsets padding = MediaQuery.paddingOf(context);
-  final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
-  final (Size, double, EdgeInsets, EdgeInsets) metrics = (
-    size,
-    dpr,
-    padding,
-    viewPadding,
-  );
-  if (_lastLayoutMetrics != metrics) {
-    _lastLayoutMetrics = metrics;
-    // Deduplicate orientation updates and ignore keyboard viewInsets ticks.
-    FoldableOrientationPolicy.applyForView(View.of(context));
-  }
-  return FoldBridgeScope(child: child!);
-}
+// MaterialApp / MaterialApp.router:
+builder: (BuildContext context, Widget? child) => FoldableRoot(child: child!),
 ```
+
+`FoldableRoot` feeds the iOS bridge into `displayFeatures` and re-applies the orientation policy when the window moves to another display. It does **not** inset anything, so dialogs and the navigation shell still see the real window.
+
+### One frame for every route
+
+Put `FoldablePage` in the router's page builder. One edit then covers every full-screen route, including ones added later:
+
+```dart
+Page<void> buildPage(GoRouterState state, Widget child, {bool spansHinge = false}) =>
+    MaterialPage<void>(
+      key: state.pageKey,
+      child: FoldablePage(spansHinge: spansHinge, child: child),
+    );
+```
+
+`FoldablePage` moves side insets (Duo status strip, landscape notch, rail) into real layout space, keeps the whole page **including its app bar** on one side of a separating hinge, and paints the strips around it in the page's own colour. On a portrait phone it adds no padding and leaves `MediaQuery` unchanged.
+
+| Page | Use |
+|---|---|
+| Form, detail, reading, list, settings | `FoldablePage(child: page)` |
+| Places its own columns on both sides of the hinge | `FoldablePage(spansHinge: true, child: page)` + section 4 |
+| Full-bleed camera, map, media, game canvas | No `FoldablePage`; confine only the controls with `FoldPaneConfiner` |
+
+Wrapping only the `body` leaves the `AppBar` title across the crease. Do not nest a second `SafeArea` for the sides inside: `padding.left/right` is already zero there.
+
+### Legacy screen helpers
 
 If migrating a codebase with a legacy static `AppScreens` / `wp()` / `hp()` helper:
 - Never use `late MediaQueryData mediaQuery;` (crashes if read before the first build). Provide a fallback getter that reads `PlatformDispatcher.instance.views`.
-- Sync `AppScreens.mediaQuery = mediaQuery;` inside the `if (_lastMediaQuery != mediaQuery)` guard above during transition, while replacing call sites with `context.windowSize`, `context.referenceMobileWidth`, and `LayoutBuilder`.
+- Sync `AppScreens.mediaQuery = mediaQuery;` in the root widget's `didChangeDependencies` during transition, while replacing call sites with `context.windowSize`, `context.referenceMobileWidth`, and `LayoutBuilder`.
 - **Forbidden layout triggers**: never branch layout on `OrientationBuilder`, `MediaQuery.orientationOf(context)`, `Platform.isIOS` / `isTablet`, or hardcoded thresholds like `height > 770`, `height > 800`, or `width / 393`.
 
 ---
@@ -254,6 +263,14 @@ final Widget animatedChrome = reduceMotion
       );
 ```
 
+### Shell pitfalls
+
+- **Keep the content as wide as the window** and report the rail through `padding` **and** `viewPadding`, as above. A narrower `Positioned` or `Row` child looks equivalent, but the nested `Navigator` clips to it, so page backdrops end in a hard edge beside the rail.
+- **Decide once, in the shell.** Tabs below it see a size without the rail, so asking `context.navigationRailEdge` again there gives another answer. Pass the result down (an `InheritedWidget`) when a tab needs it, for example to drop its bottom-bar clearance.
+- **Make the rail scrollable.** Five destinations with labels do not fit a 390dp-high landscape phone at text scale 1.3.
+- **Same branch widget in both states.** Only the chrome is swapped; `navigationShell` keeps its place in the tree, or every tab reloads on rotation.
+- Selected-item sizes that animate need a fixed outer box, or neighbours shift and a tight row overflows mid-animation.
+
 ---
 
 ## 3. Single-Pane, Reading, Lists & Auth Screens
@@ -261,26 +278,23 @@ final Widget animatedChrome = reduceMotion
 ### Standard Single-Pane (Settings, Reading, Detail)
 
 ```dart
+// The route is already in FoldablePage (section 1).
 Scaffold(
   appBar: AppBar(title: const Text('Settings')),
-  body: FoldPaneConfiner(
-    child: SafeArea(
-      child: ResponsiveContentBody(
-        maxWidth: FoldableBreakpoints.maxListWidth, // 560 reading, 640 lists, 720 wide
-        builder: (BuildContext context, double availableHeight) {
-          final double horizontal =
-              context.isCompactWidth ? 16 : 24;
-          return Padding(
-            padding: EdgeInsets.symmetric(horizontal: horizontal),
-            child: Column(children: <Widget>[/* ... */]),
-          );
-        },
+  body: SafeArea(
+    child: ResponsiveContentBody(
+      maxWidth: FoldableBreakpoints.maxListWidth, // 560 reading, 640 lists, 720 wide
+      builder: (BuildContext context, double availableHeight) => Padding(
+        padding: EdgeInsets.symmetric(horizontal: context.isCompactWidth ? 16 : 24),
+        child: Column(children: <Widget>[/* ... */]),
       ),
     ),
   ),
-  bottomNavigationBar: FoldPaneConfiner(child: MyActionBar()),
+  bottomNavigationBar: MyActionBar(),
 );
 ```
+
+Without `FoldablePage`, wrap `body` and `bottomNavigationBar` in `FoldPaneConfiner` separately.
 
 ### Auth / Form Screens (Compact Landscape & Flip Cover Safe)
 
@@ -300,16 +314,18 @@ double authTopGapOf(WindowHeightClass heightClass) {
   };
 }
 
-// Body: FoldPaneConfiner -> SafeArea(top: false) -> LayoutBuilder ->
+// Body: SafeArea(top: false) -> LayoutBuilder ->
 //       SingleChildScrollView -> ConstrainedBox(minHeight) -> Center ->
 //       ConstrainedBox(maxWidth: 440) -> child.
-// Bottom action link: FoldPaneConfiner -> SafeArea(top: false) ->
+// Bottom action link: SafeArea(top: false) ->
 //       Center(heightFactor: 1, child: ConstrainedBox(maxWidth: 440, child: child)).
 ```
 
 ### Edge-to-Edge Lists & Horizontal Chip Bars
 
-Use `FoldableBreakpoints.centeredInsetOf(constraints.maxWidth, cap: FoldableBreakpoints.maxContentWidth)` so the scroll viewport extends edge-to-edge (smooth trackpad/touch scrolling in the gutters) while content aligns to a readable centered column.
+Use `FoldableBreakpoints.centeredInsetOf(constraints.maxWidth, cap: FoldableBreakpoints.maxContentWidth)` so the scroll viewport extends edge-to-edge (smooth trackpad/touch scrolling in the gutters) while content aligns to a readable centered column. In a `CustomScrollView`, `SliverCenteredInset` does the same for one sliver.
+
+Use `CenteredPane` instead of a `LayoutBuilder` for centring under `IntrinsicHeight` or `SliverFillRemaining(hasScrollBody: false)`: `LayoutBuilder` throws there.
 
 ---
 
@@ -329,9 +345,41 @@ final double contentWidth = twoColumns
     : FoldableBreakpoints.maxReadingWidth;
 ```
 
+### What to split, and what to leave alone
+
+| Split into two columns | Keep one centred column |
+|---|---|
+| Dashboard: summary + feed | Forms and multi-step flows |
+| Hero or chart + list | Detail and reading pages |
+| Calendar + the day's events | Settings |
+| List + selected item | Drag-and-drop or game canvases |
+
+A split needs two groups that are useful side by side. In book posture a single-column page leaves the other pane empty on purpose; that beats a form cut in half.
+
+```dart
+// On a FoldablePage(spansHinge: true). The gap lands on the hinge when there is one.
+SingleChildScrollView(
+  child: Center(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: TwoColumnBody.capOf(context)),
+      child: TwoColumnBody(
+        single: <Widget>[summary, const SizedBox(height: 24), history],
+        start: <Widget>[summary],
+        end: <Widget>[history],
+      ),
+    ),
+  ),
+)
+```
+
+- Give `TwoColumnBody` the **same widget instances** in both arrangements (local variables, as here). It keeps their State when they move. Building a second copy for the other arrangement loses scroll offsets, reloads data and replays count-up animations on each rotation.
+- Start it at the page's left edge and put padding inside the sections, or the gap misses the hinge.
+- `TwoColumnRow` pairs sibling cards, `HingeHeader` keeps a heading off the crease, `LeadingSplitScrollView` pins a hero beside a scrolling column, `CreaseSplit` splits at a horizontal crease.
+- Fall back to `single` while one column is empty or loading.
+
 ### Adaptive Metric / Card Grid
 
-Derive column count from the bounded `contentWidth` and wrap mode changes in `AdaptiveLayoutTransition` so state survives resizes:
+Derive column count from the bounded `contentWidth`. `AdaptiveLayoutTransition` fades the change; it does **not** keep the State of widgets that move to another parent, so give stateful tiles a `GlobalKey` or hold their state above the grid:
 
 ```dart
 final double contentWidth = math.max(
@@ -355,7 +403,7 @@ return AdaptiveLayoutTransition(
 
 ### Full-Bleed Sticky Bottom Action Bar
 
-Wrap `bottomNavigationBar` in `FoldPaneConfiner`, paint the bar background full-bleed across the pane, and center the CTA inside a matching `maxWidth`:
+Inside a `FoldablePage`, use `SideBleedBox` for the bar's decoration so its colour reaches the window edge, and center the CTA. Outside one, wrap `bottomNavigationBar` in `FoldPaneConfiner`, paint the bar background full-bleed across the pane, and center the CTA inside a matching `maxWidth`:
 
 ```dart
 bottomNavigationBar: FoldPaneConfiner(
@@ -496,7 +544,11 @@ Image.asset(path, width: imageWidth, cacheWidth: cacheWidth, gaplessPlayback: tr
 
 ### Standard `showDialog` / `showModalBottomSheet`
 
-Flutter already wraps these routes in `DisplayFeatureSubScreen`.
+Flutter already wraps these routes in `DisplayFeatureSubScreen`, which handles the hinge but **not** side insets.
+- **Pass `useSafeArea: true` to `showModalBottomSheet`**, or its content runs under the `85dp` strip of the Duo cover. `useSafeArea` also lowers the maximum height by the top inset; where portrait phones must stay pixel-identical, wrap the builder's result in `SafeArea(top: false, bottom: false, child: ...)` instead.
+- **Never decide layout before opening** (`final wide = context.isTwoColumn; showModalBottomSheet(...)`): the sheet can be rotated or folded while open. Read sizes inside the builder.
+- `DisplayFeatureSubScreen` uses the start pane, while `FoldPaneConfiner` picks the larger one (the right one when equal). Pass `anchorPoint: const Offset(double.maxFinite, 0)` when a sheet should open over the page it belongs to.
+- Set widths once in the theme (`BottomSheetThemeData.constraints`) rather than at each call.
 - Cap width (`FoldableBreakpoints.maxDialogWidth = 440` / `FoldableBreakpoints.maxBottomSheetWidth = 480`).
 - Tighten vertical `insetPadding` on short screens (`context.isCompactHeight ? 12 : 24`).
 - Make bodies scrollable (`Flexible(child: SingleChildScrollView(...))`) and pad bottom sheets for `MediaQuery.viewInsetsOf(context).bottom`.
@@ -504,7 +556,11 @@ Flutter already wraps these routes in `DisplayFeatureSubScreen`.
 
 ### Raw `OverlayEntry` / `showGeneralDialog`
 
-These **bypass** `DisplayFeatureSubScreen`. Always confine anchored popups to the anchor's side of `context.separatingVerticalFeature`:
+`showGeneralDialog` avoids the hinge (its route uses `DisplayFeatureSubScreen`) but runs under side strips: wrap its content in `FoldableOverlay` or `SafeArea`. `OverlayEntry` and `OverlayPortal` avoid **neither**.
+
+**An anchored `showGeneralDialog`** (long-press menu, spotlight) has a second trap: the anchor from `localToGlobal` is in window coordinates, but beside a hinge the dialog's own origin is its pane. Pass `anchorPoint: anchor.center` so it opens in the anchor's pane, and shift the anchor by that pane's origin (`hinge.bounds.right` for the right pane) before using it in `Positioned`.
+
+For `OverlayEntry`: pure decoration (confetti, a flying coin, a drag ghost) needs nothing. Always confine anchored popups to the anchor's side of `context.separatingVerticalFeature`:
 
 ```dart
 final Size size = MediaQuery.sizeOf(context);
@@ -555,3 +611,37 @@ final double maxHeight = math.max(
 When `final DisplayFeature? tabletopHinge = context.separatingHorizontalFeature;` is non-null inside a full-screen card/banner modal:
 - Calculate `final double hingeTop = math.max(0, tabletopHinge.bounds.top - insets.top);`
 - If `hingeTop` gives enough height for the card (e.g. `>= 160dp`) and room below for chrome (step indicator / close button), place the primary visual above the crease and the dismiss/action controls below it.
+
+---
+
+## 8. Short Windows & the Keyboard
+
+Landscape phones (`852×393`), the Duo cover on its side (`678×466`) and flip covers (`340×420`) fail differently from wide screens. Nothing is too narrow; there is no height.
+
+### Keyboard open
+
+`Scaffold` removes the keyboard inset from its body's `MediaQuery`. Inside a body, `MediaQuery.viewInsetsOf(context).bottom > 0` is therefore always false, and code that hides a logo or button that way never runs. Read it above the `Scaffold`; `FoldablePage` already does:
+
+```dart
+Scaffold(
+  body: Column(children: <Widget>[
+    const HideWhileTyping(child: BrandHeader()),
+    Expanded(child: SingleChildScrollView(child: fields)),
+  ]),
+  bottomNavigationBar: HideWhileTyping(child: SubmitBar()),
+)
+```
+
+`HideWhileTyping` acts only when fewer than 320dp remain above the keyboard, so tall portrait phones keep their layout. Keep a submit action reachable from the keyboard (`textInputAction`), and never wrap the field itself.
+
+### Overflow and exceptions
+
+| Symptom | Fix |
+|---|---|
+| Loading skeleton or empty state overflows | Put its `Column` in a `SingleChildScrollView` with `NeverScrollableScrollPhysics` |
+| Centred content overflows | `ResponsiveContentBody`, or `SingleChildScrollView` + `ConstrainedBox(minHeight: constraints.maxHeight)` |
+| `Invalid argument` from `clamp` | `clamp(min, max)` throws when `max < min`, which narrow panes reach: `value.clamp(min, math.max(min, max))` |
+| `LayoutBuilder does not support returning intrinsic dimensions` | `CenteredPane`, or read `MediaQuery.sizeOf` |
+| Overflow for a few frames while folding | A pane slides or animates its width through sizes no device has. Switch panes at once (`FoldPaneConfiner(duration: Duration.zero)`) |
+| Hero fills the whole landscape screen | Cap it by height: `math.min(width * 0.6, height * 0.4)` |
+| Tabletop posture shows a form cut in two | Use `CreaseSplit` only when there is a visual for the top half; otherwise let the page scroll |

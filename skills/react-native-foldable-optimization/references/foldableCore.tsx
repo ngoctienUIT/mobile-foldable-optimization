@@ -593,6 +593,9 @@ export function FoldPaneConfiner({
     return {
       ...current,
       windowWidth: confinement.paneWidth,
+      widthClass: FoldableBreakpoints.widthClassOf(confinement.paneWidth),
+      isSidePane: FoldableBreakpoints.isSidePaneOf(confinement.paneWidth, current.windowHeight),
+      isLargeScreen: confinement.paneWidth >= FoldableBreakpoints.largeWidthMin,
       insets: nextInsets,
       geometry: nextGeometry,
       separatingVerticalFeature: null,
@@ -604,13 +607,21 @@ export function FoldPaneConfiner({
     };
   }, [current, confinement]);
 
+  // React Native swaps left/right styles in RTL; the hinge does not move.
+  const swapped = I18nManager.isRTL && I18nManager.doLeftAndRightSwapInRTL;
+  const leftPad = confinement?.leftInset ?? 0;
+  const rightPad = confinement?.rightInset ?? 0;
+
   return (
     <View
       style={[
         styles.flex,
         style,
         confinement
-          ? { paddingLeft: confinement.leftInset, paddingRight: confinement.rightInset }
+          ? {
+              paddingLeft: swapped ? rightPad : leftPad,
+              paddingRight: swapped ? leftPad : rightPad,
+            }
           : null,
       ]}
     >

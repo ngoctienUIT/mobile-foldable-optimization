@@ -14,6 +14,8 @@ description: >-
 
 End-to-end migration workflow to audit any Flutter app, unlock native Android/iOS foldable and large-screen support, install zero-dependency core primitives, and refactor layouts without breaking slab phones or tablets.
 
+Paths below are relative to this skill's folder (`<skill dir>`, for example `.claude/skills/flutter-foldable-optimization` or `.agents/skills/flutter-foldable-optimization`).
+
 ## Resource Guide
 
 | Resource | Purpose | Load / Run When |
@@ -21,30 +23,35 @@ End-to-end migration workflow to audit any Flutter app, unlock native Android/iO
 | [scripts/audit_foldable.sh](./scripts/audit_foldable.sh) | 10-point scanner for manifest, plist, `pbxproj`, sizing, hinges, nav, overlays, cache sizing, motion, and tests | Phase 1 & Phase 5 |
 | [references/android_platform_setup.md](./references/android_platform_setup.md) | `AndroidManifest.xml`, Android 16/17 (API 36/37) mandate, emulator posture commands | Phase 2 (Android) |
 | [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) | `Info.plist`, `project.pbxproj`, `FoldGeometryChannel.swift`, `AppDelegate`, simulator & store assets | Phase 2 (iOS / iPhone Duo) |
-| [references/foldable_core.dart](./references/foldable_core.dart) | Zero-dependency drop-in: `FoldGeometry`, `FoldBridgeScope`, `FoldableOrientationPolicy`, `FoldableMotion`, `FoldableBreakpoints`, `FoldableContext`, `FoldPaneConfiner`, `AdaptiveLayoutTransition`, `ResponsiveContentBody` | Phase 3 |
-| [references/layout_migration_patterns.md](./references/layout_migration_patterns.md) | 7 Before/After recipes: root wiring, nav shell, single-pane/auth, two-column/grids/sticky bars, dual-pane/tabletop, scaling/media/cache, overlays/modals | Phase 4 |
-| [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) | Runnable regression test suite with the 11-viewport matrix, bridge, orientation policy, motion, and state preservation tests | Phase 5 |
+| [references/foldable_core.dart](./references/foldable_core.dart) | Zero-dependency core: `FoldableRoot`, `FoldablePage`, `FoldableOverlay`, `FoldPaneConfiner`, `FoldGeometry`, `FoldableOrientationPolicy`, `FoldableBreakpoints`, `FoldableContext`, `FoldableMotion`, `SideBleed`, `HideWhileTyping`, `ResponsiveContentBody` | Phase 3 |
+| [references/foldable_layouts.dart](./references/foldable_layouts.dart) | Layouts on top of the core: `TwoColumnBody`, `TwoColumnRow`, `HingeHeader`, `LeadingSplitScrollView`, `CreaseSplit`, `CenteredPane`, `SliverCenteredInset` | Phase 3, if any screen splits |
+| [references/layout_migration_patterns.md](./references/layout_migration_patterns.md) | 8 recipes: root & routes, nav shell, single-pane, two-column, canvas + controls, scaling/images, dialogs/sheets, short windows & keyboard | Phase 4 |
+| [references/visual_matrix_testing.md](./references/visual_matrix_testing.md) | Render the real app in every posture, contact sheets, portrait before/after diff | Phase 5 |
+| [examples/viewport_matrix_main.dart](./examples/viewport_matrix_main.dart) + [scripts/viewport_sheet.py](./scripts/viewport_sheet.py) | The harness and image script for that guide (Python needs Pillow) | Phase 5 |
+| [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) | Widget tests: 15-viewport matrix, bridge, orientation policy, state preservation, layouts | Phase 5 |
 
 ---
 
-## 5-Phase Migration Workflow
+## Migration Workflow
+
+### Phase 0 — Agree on the Target
+1. Read the project's own instructions first. If they restrict tests, commits or generated files, follow them; report the tests you would add instead of adding them.
+2. Settle with the user what may change. A good default: **portrait phones stay pixel-identical, everything else adapts.** Get there with changes that do nothing at portrait phone sizes, never by keeping a portrait lock "to protect the UI". A locked app does not adapt when it is rotated or unfolded, which is the point of this work.
+3. Look for existing breakpoints, page builders and sheet helpers, and extend those. Format only the files you touch.
 
 ### Phase 1 — Audit & Classify Screens
-1. Run the diagnostic script from the target project root:
-   ```bash
-   bash .agents/skills/flutter-foldable-optimization/scripts/audit_foldable.sh .
-   ```
+1. Run from the target project root: `bash <skill dir>/scripts/audit_foldable.sh .`
 2. Inventory every route and modal in `lib/` into 5 buckets:
    - **Navigation shell**: `BottomNavigationBar` <-> vertical `NavigationRail`
-   - **Single-pane / forms / auth**: `FoldPaneConfiner` + `ResponsiveContentBody` width cap
-   - **Two-column / grids / sticky bars**: portrait 1-column (`isTwoColumn`), landscape 2-column, full-bleed sticky bottom bar
-   - **Dual-pane / Canvas + Controls**: unified `LayoutBuilder` + `Stack` + `AnimatedPositioned` (book, side-pane, tabletop)
-   - **Overlays**: `showDialog` / `showModalBottomSheet` vs raw `OverlayEntry` / `showGeneralDialog`
-3. **Verify**: Every flagged file from the audit script is mapped to a bucket.
+   - **Single column** (forms, auth, detail, reading, settings): `FoldablePage` + width cap
+   - **Two groups worth seeing side by side** (dashboard, hero + list, calendar + events): `FoldablePage(spansHinge: true)` + `TwoColumnBody`
+   - **Canvas + controls** (map, player, game): unified `LayoutBuilder` + `Stack` + `AnimatedPositioned`
+   - **Overlays**: dialogs, sheets, `OverlayEntry` / `OverlayPortal`
+3. **Verify**: Every route and every flagged file has a bucket.
 
 ### Phase 2 — Unlock Native Platforms
 1. **Android**: Follow [references/android_platform_setup.md](./references/android_platform_setup.md) (`resizeableActivity="true"` on both `<application>` and `<activity>`, full `configChanges`, `windowSoftInputMode="adjustResize"`, remove `screenOrientation` and aspect-ratio locks, Android 16/17 readiness).
-2. **iOS / iPhone Duo**: Follow [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) (4 orientations in `Info.plist`, remove `UIRequiresFullScreen`, verify `UIScene` / `SceneDelegate.swift`, set `TARGETED_DEVICE_FAMILY = "1,2"`, add **and register** `FoldGeometryChannel.swift` in `project.pbxproj`, wire `AppDelegate.swift`, remove deprecated `UIScreen.main`).
+2. **iOS / iPhone Duo**: Follow [references/ios_fold_bridge.md](./references/ios_fold_bridge.md) (4 orientations in the **iPhone** array, not only `~ipad`; remove `UIRequiresFullScreen`; verify `UIScene` / `SceneDelegate.swift`; set `TARGETED_DEVICE_FAMILY = "1,2"`; add **and register** `FoldGeometryChannel.swift` in `project.pbxproj`; wire `AppDelegate.swift`; remove deprecated `UIScreen.main`).
 3. **Verify**:
    ```bash
    plutil -lint ios/*/Info.plist
@@ -52,30 +59,31 @@ End-to-end migration workflow to audit any Flutter app, unlock native Android/iO
    ```
 
 ### Phase 3 — Install Core Dart Infrastructure
-1. Copy [references/foldable_core.dart](./references/foldable_core.dart) into `lib/core/foldable/foldable_core.dart` (or split into your project's existing `config/` / `theme/` / `extension/` / `widgets/` layers). Zero third-party dependencies.
-2. In `main()` and root `MaterialApp.builder`: call `FoldableOrientationPolicy.applyForCurrentDisplay()`, enable `SystemUiMode.edgeToEdge`, deduplicate `FoldableOrientationPolicy.applyForView(View.of(context))` on `MediaQuery` changes, and wrap the app child in `FoldBridgeScope` (see Pattern 1 in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md)).
-3. **Verify**: `flutter analyze lib/core/foldable/`.
+1. Copy `foldable_core.dart` (and `foldable_layouts.dart` if any screen splits) into one folder, for example `lib/core/foldable/`. No third-party dependencies.
+2. In `main()`: `FoldableOrientationPolicy.applyForCurrentDisplay()` and `SystemUiMode.edgeToEdge`. Remove every other `setPreferredOrientations` call, including ones in helpers and screen `initState`.
+3. In `MaterialApp.builder`: `FoldableRoot(child: child!)`.
+4. In the router's page builder: `FoldablePage(child: page)`, so one edit covers every full-screen route.
+5. **Verify**: `flutter analyze`, then open the app once in portrait and check that nothing moved.
 
 ### Phase 4 — Refactor Navigation, Screens, & Overlays
-Apply the 7 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
-1. Replace `ScreenUtil`, `wp()`/`hp()`, `MediaQuery.of(context).size`, `OrientationBuilder`, and hardcoded phone ratios with `context.windowSize`, `context.referenceMobileWidth`, `context.contentScale`, height-class density, and `LayoutBuilder`.
-2. Upgrade the navigation shell (`padding` + `viewPadding` rail reservation, Duo `85dp` status-bar column & corner camera inset handling, `AnimatedSwitcher` with reduced-motion bypass, `FoldPaneConfiner` -> `SafeArea(top: false, bottom: false)` around `BottomNavigationBar`).
-3. Wrap single-pane/auth screens and bottom bars in `FoldPaneConfiner` + `ResponsiveContentBody` (`440–720dp`).
-4. Apply the portrait 1-column rule (`context.isTwoColumn` only in landscape with `usableWidth >= 720dp`), adaptive card grids, and full-bleed sticky action bars.
-5. Unify dual-pane canvas + controls screens into a single widget tree handling tabletop, side-pane + hinge, flat side-pane, compact book, and compact flat; clamp detail hero banners above `separatingHorizontalFeature`.
-6. Quantize image `cacheWidth`/`cacheHeight` with `FoldableMotion.quantizedCacheExtent` + `gaplessPlayback: true`.
-7. Cap `showDialog`/`showModalBottomSheet` width (`440`/`480dp`), make bodies scrollable, adapt tabletop modals, and manually confine raw `OverlayEntry`/`showGeneralDialog` popups to the anchor's side of `context.separatingVerticalFeature`.
-8. **Verify**: `flutter analyze lib`.
+Apply [references/layout_migration_patterns.md](./references/layout_migration_patterns.md), in this order:
+1. **Shell** (section 2): rail or bottom bar from `context.navigationRailEdge`. Keep the content window-wide and report the rail as `padding` + `viewPadding`.
+2. **Sizing** (section 6): replace `ScreenUtil`, `wp()`/`hp()`, `OrientationBuilder`, `MediaQuery.of(context).size` and phone ratios with `context.windowSize`, `context.referenceMobileWidth`, `context.contentScale` and height classes.
+3. **Single-column pages** (section 3): width cap (`440–720dp`), scrollable when short.
+4. **Pages that split** (section 4): `TwoColumnBody` with the same widget instances in both arrangements.
+5. **Canvas + controls** (section 5): one tree for tabletop, side pane, book and flat.
+6. **Overlays** (section 7): `useSafeArea: true`, width caps, scrollable bodies, no decisions before opening.
+7. **Short windows and keyboard** (section 8): landscape phones, Duo cover, flip cover.
+8. **Backdrops**: `SideBleed` for gradients, `SideBleedBox` for coloured bars.
+9. **Verify**: `flutter analyze lib`.
 
-### Phase 5 — Verify & Add Regression Tests
-1. Copy [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) into `test/foldable_layout_test.dart`, update the import path, and add screen-level tests across `kFoldableTestViewports` plus `textScaler` `1.3` and `1.6`.
-2. Re-run the audit script and test suite:
-   ```bash
-   bash .agents/skills/flutter-foldable-optimization/scripts/audit_foldable.sh .
-   flutter analyze lib test
-   flutter test test/foldable_layout_test.dart
-   ```
-3. Verify on Android emulators (Resizable, Fold, Flip, Tablet API 36/37) and iPhone Duo simulator (Open / Close / Rotate / Fold / Split View).
+### Phase 5 — Verify
+A green analyzer is not evidence that a layout is right. Do both of these:
+1. **Pictures**: follow [references/visual_matrix_testing.md](./references/visual_matrix_testing.md) for every screen, dialog and sheet, with text scale `1.6` and with the keyboard open, plus the before/after diff for portrait phones.
+2. **Tests** (if the project allows them): copy [examples/foldable_widget_test_template.dart](./examples/foldable_widget_test_template.dart) to `test/foldable_layout_test.dart`, update the two import paths, and add screen-level tests across `kFoldableTestViewports`.
+3. Re-run the audit script. Explain each remaining warning rather than silencing it.
+4. Try real postures on an Android foldable emulator and the iPhone Duo simulator (open, close, rotate, fold, Split View). Include: open a dialog in portrait and rotate; scroll, then unfold; type, then rotate.
+5. Report what was checked, on what, and what was not.
 
 ---
 
@@ -87,7 +95,10 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Scope child `MediaQuery`**: update `size`, strip hinge-side `padding`/`viewPadding`, and shift/filter `displayFeatures` (`FoldPaneConfiner.remainingFeaturesFor`) for confined panes; scope `height` and `padding.top: 0` / `viewPadding.top: 0` for tabletop bottom panes.
 - **Guard side-pane clamping with `context.separatingHorizontalFeature == null`** so wide tabletop bottom panes are never squeezed into a narrow column.
 - **Keep portrait tablets & unfolded foldables single-column** (`context.isTwoColumn` requires `width > height && usableWidth >= 720`).
-- **Keep a stable widget tree** across postures (`LayoutBuilder` / `AnimatedPositioned` / `KeyedSubtree`) and wrap discrete structural changes in `AdaptiveLayoutTransition` so scroll offsets and controllers survive fold/unfold transitions.
+- **Keep a stable widget tree** across postures (`LayoutBuilder` / `AnimatedPositioned`). A widget that moves to another parent loses its State unless it has a `GlobalKey`: `TwoColumnBody` handles that, `AdaptiveLayoutTransition` only fades. Check that data loads once and count-up animations do not replay on rotation.
+- **Put `FoldablePage` around the whole route**, app bar included, not around `body`.
+- **Read the keyboard above the `Scaffold`** (`HideWhileTyping`); its body always sees `viewInsets.bottom == 0`.
+- **Treat edges as physical**: hinge bounds, rail edge and side strips do not mirror in RTL. Use `left`/`right`, not `start`/`end`, for them.
 - **Quantize image cache dimensions** with `FoldableMotion.quantizedCacheExtent` during resize animations.
 - **Drive `FoldableOrientationPolicy` from `view.display`** (physical display), never window size, so Split View / Stage Manager never locks rotation.
 - **Use granular `MediaQuery` aspects** (`sizeOf`, `paddingOf`, `viewPaddingOf`, `viewInsetsOf`, `displayFeaturesOf`) in consumers. Isolate `MediaQuery.of(ctx).copyWith(...)` inside a thin inner `Builder` wrapping only the child subtree so 60–120Hz keyboard animations never rebuild root/nav/confiner chrome.
@@ -97,9 +108,12 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 ### MUST NOT DO
 - **Never stream continuous `hinge.angle` from iOS**: only emit when discrete `hinge.status` or layout regions change, and cache `toDisplayFeatures()` in `FoldBridgeScope`.
 - **Never branch layout on `OrientationBuilder`, `MediaQuery.orientationOf`, or `Platform.isIOS`/`isTablet`**.
-- **Never leave centered `BottomNavigationBar`, `OverlayPortal` dropdown, or raw `OverlayEntry` unconfined** in book posture or under an `85dp` side status strip.
-- **Never double-confine `showDialog` / `showModalBottomSheet`** as a substitute for width capping & scrolling (Flutter already wraps them in `DisplayFeatureSubScreen`).
-- **Never lock `SystemChrome.setPreferredOrientations` to portrait** on `shortestSide >= 600dp`.
+- **Never leave a centered `BottomNavigationBar`, `OverlayPortal` dropdown, or raw `OverlayEntry` unconfined** in book posture or under an `85dp` side status strip.
+- **Never decide a dialog's or sheet's layout before opening it**: it can be rotated or folded while open.
+- **Never slide or resize a page between panes**: mid-animation widths are narrower than any device and overflow.
+- **Never split a form or a page with one group of content** just because it is wide.
+- **Never double-confine `showDialog` / `showModalBottomSheet`** as a substitute for width capping & scrolling (Flutter already wraps them in `DisplayFeatureSubScreen`). They still need `useSafeArea: true` or `SafeArea` for side strips.
+- **Never lock `SystemChrome.setPreferredOrientations` to portrait**, on phones or on large displays. `FoldableOrientationPolicy` only drops upside-down on phones.
 
 ---
 
@@ -144,6 +158,4 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
   npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization -g
   ```
 
-Or copy `.agents/skills/flutter-foldable-optimization/` manually to:
-- `<other_project>/.agents/skills/flutter-foldable-optimization/`
-- `~/.gemini/config/skills/flutter-foldable-optimization/`
+Or copy the skill folder to `<other_project>/.agents/skills/`, `<other_project>/.claude/skills/`, or your agent's global skills folder.

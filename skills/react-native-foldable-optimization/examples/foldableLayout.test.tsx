@@ -1,6 +1,11 @@
+import React from 'react';
+import { I18nManager, StyleSheet, View } from 'react-native';
+import renderer, { act } from 'react-test-renderer';
 import {
   FoldableBreakpoints,
   FoldableMotion,
+  FoldableProvider,
+  FoldPaneConfiner,
   foldGeometryToDisplayFeatures,
   parseFoldGeometryEvent,
   verticalBarEdgeFor,
@@ -125,5 +130,43 @@ describe('FoldableBreakpoints & bridge parsing', () => {
       expect(ref).toBeGreaterThanOrEqual(300);
       expect(ref).toBeLessThanOrEqual(420);
     }
+  });
+});
+
+describe('FoldPaneConfiner', () => {
+  const original = { rtl: I18nManager.isRTL, swap: I18nManager.doLeftAndRightSwapInRTL };
+  afterEach(() => {
+    I18nManager.isRTL = original.rtl;
+    I18nManager.doLeftAndRightSwapInRTL = original.swap;
+  });
+
+  // The hinge is physical, so the gap must stay on the same side in both.
+  it.each([
+    [false, 'paddingLeft'],
+    [true, 'paddingRight'], // React Native swaps it back to the left edge
+  ])('keeps the right pane when isRTL is %s', (rtl, side) => {
+    I18nManager.isRTL = rtl;
+    I18nManager.doLeftAndRightSwapInRTL = true;
+    // The jest preset reports a 750 x 1334 window.
+    const geometry = parseFoldGeometryEvent({
+      hingeStatus: 'partiallyOpen',
+      regions: [
+        { division: true, active: true, x: 300, y: 0, width: 20, height: 1334 },
+      ],
+    });
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(
+        <FoldableProvider geometryOverride={geometry}>
+          <FoldPaneConfiner>
+            <View testID="child" />
+          </FoldPaneConfiner>
+        </FoldableProvider>,
+      );
+    });
+    const pane = tree.root.findByType(FoldPaneConfiner).findAllByType(View)[0];
+    const style = StyleSheet.flatten(pane.props.style) as Record<string, number>;
+    expect(style[side]).toBe(320);
+    expect(style.paddingLeft + style.paddingRight).toBe(320);
   });
 });

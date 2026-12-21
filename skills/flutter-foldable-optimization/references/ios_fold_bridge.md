@@ -11,7 +11,7 @@ Note: The iOS target directory may be `ios/Runner/` or a custom target name (e.g
 Foldable iPhones (e.g. iPhone Duo) report `UIDevice.current.userInterfaceIdiom == .phone`, and the inner display ignores portrait-only locks in `UISupportedInterfaceOrientations`. UIKit intersects `SystemChrome.setPreferredOrientations` with `UISupportedInterfaceOrientations`.
 
 In `ios/<Target>/Info.plist`:
-- Include all 4 orientations in `UISupportedInterfaceOrientations` (matching `UISupportedInterfaceOrientations~ipad`), and let `FoldableOrientationPolicy.applyForView(View.of(context))` dynamically restrict slab phones and folded outer screens (`shortestSide < 600dp`) to 3-way rotation:
+- Include all 4 orientations in `UISupportedInterfaceOrientations`. iPhones, iPhone Duo included, read this array; only iPads read `UISupportedInterfaceOrientations~ipad`. Apps locked to portrait often still list all four under `~ipad`, which is easy to miss when searching the file. Then let `FoldableOrientationPolicy.applyForView(View.of(context))` dynamically restrict slab phones and folded outer screens (`shortestSide < 600dp`) to 3-way rotation:
   ```xml
   <key>UISupportedInterfaceOrientations</key>
   <array>

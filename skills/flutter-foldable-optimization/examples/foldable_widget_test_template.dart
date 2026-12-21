@@ -1,5 +1,6 @@
-// Copy this file into `test/` and replace the relative import below with:
+// Copy this file into `test/` and replace the relative imports below with:
 // import 'package:<your_app>/core/foldable/foldable_core.dart';
+// import 'package:<your_app>/core/foldable/foldable_layouts.dart';
 import 'dart:async';
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
@@ -8,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../references/foldable_core.dart';
+import '../references/foldable_layouts.dart';
 
 class FoldableTestViewport {
   const FoldableTestViewport({
@@ -23,11 +25,14 @@ class FoldableTestViewport {
   final List<DisplayFeature> displayFeatures;
 }
 
-/// Canonical 11-viewport matrix covering slab phones, Flip, Fold, Surface Duo,
+/// Canonical 15-viewport matrix covering slab phones, Flip, Fold, Surface Duo,
 /// iPhone Duo (inner/outer/Split View), iPad, and Android Tablet / DeX.
 const List<FoldableTestViewport> kFoldableTestViewports =
     <FoldableTestViewport>[
-      FoldableTestViewport(name: 'Flip cover / tiny Split View', size: Size(340, 420)),
+      FoldableTestViewport(
+        name: 'Flip cover / tiny Split View',
+        size: Size(340, 420),
+      ),
       FoldableTestViewport(
         name: 'Slab iPhone',
         size: Size(393, 852),
@@ -108,16 +113,298 @@ const List<FoldableTestViewport> kFoldableTestViewports =
         size: Size(852, 393),
         padding: FakeViewPadding(left: 59, right: 59, bottom: 21),
       ),
-      FoldableTestViewport(name: 'Compact Android landscape', size: Size(640, 360)),
+      FoldableTestViewport(
+        name: 'Compact Android landscape',
+        size: Size(640, 360),
+      ),
       FoldableTestViewport(name: 'iPad portrait', size: Size(1024, 1366)),
       FoldableTestViewport(name: 'Android tablet / DeX', size: Size(1280, 800)),
     ];
 
-Widget _testApp(Widget child) {
-  return Directionality(textDirection: TextDirection.ltr, child: child);
+Widget _testApp(Widget child, [TextDirection direction = TextDirection.ltr]) {
+  return Directionality(textDirection: direction, child: child);
 }
 
+void _setViewport(
+  WidgetTester tester,
+  FoldableTestViewport viewport, {
+  double keyboard = 0,
+}) {
+  tester.view
+    ..devicePixelRatio = 1.0
+    ..physicalSize = viewport.size
+    ..padding = viewport.padding
+    ..viewPadding = viewport.padding
+    ..viewInsets = FakeViewPadding(bottom: keyboard)
+    ..displayFeatures = viewport.displayFeatures;
+}
+
+FoldableTestViewport _viewport(String name) => kFoldableTestViewports
+    .singleWhere((FoldableTestViewport v) => v.name == name);
+
 void main() {
+  // Replace the child with your own screens: one loop per screen catches
+  // overflow, content under a side strip, and content across the hinge.
+  for (final FoldableTestViewport viewport in kFoldableTestViewports) {
+    testWidgets('FoldablePage keeps content clear on ${viewport.name}', (
+      WidgetTester tester,
+    ) async {
+      const Key childKey = Key('page_child');
+      EdgeInsets? inner;
+      Size? innerSize;
+      _setViewport(tester, viewport);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _testApp(
+          FoldablePage(
+            child: Builder(
+              builder: (BuildContext context) {
+                inner = MediaQuery.paddingOf(context);
+                innerSize = MediaQuery.sizeOf(context);
+                return const SizedBox.expand(key: childKey);
+              },
+            ),
+          ),
+        ),
+      );
+
+      final Rect rect = tester.getRect(find.byKey(childKey));
+      expect(tester.takeException(), isNull);
+      expect(rect.size, innerSize);
+      expect(inner!.horizontal, 0);
+      expect(rect.left, greaterThanOrEqualTo(viewport.padding.left));
+      expect(
+        rect.right,
+        lessThanOrEqualTo(viewport.size.width - viewport.padding.right),
+      );
+      for (final DisplayFeature feature in viewport.displayFeatures) {
+        if (feature.bounds.height < feature.bounds.width) continue;
+        expect(rect.deflate(0.01).overlaps(feature.bounds), isFalse);
+      }
+      // Portrait phones must lay out as if the frame were not there.
+      if (viewport.padding.left == 0 &&
+          viewport.padding.right == 0 &&
+          viewport.displayFeatures.isEmpty) {
+        expect(rect, Offset.zero & viewport.size);
+      }
+    });
+  }
+
+  testWidgets('SideBleed paints to the window edges of an inset page', (
+    WidgetTester tester,
+  ) async {
+    const Key backdrop = Key('backdrop');
+    addTearDown(tester.view.reset);
+    for (final FoldableTestViewport viewport in kFoldableTestViewports) {
+      _setViewport(tester, viewport);
+      await tester.pumpWidget(
+        _testApp(
+          const FoldablePage(
+            child: Stack(
+              children: <Widget>[
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SideBleed(child: SizedBox(key: backdrop, height: 200)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final Rect rect = tester.getRect(find.byKey(backdrop));
+      expect(rect.left, 0, reason: viewport.name);
+      expect(rect.right, viewport.size.width, reason: viewport.name);
+    }
+  });
+
+  testWidgets('TwoColumnBody keeps section State across rotation and folding', (
+    WidgetTester tester,
+  ) async {
+    final GlobalKey<_CounterLeafState> first = GlobalKey<_CounterLeafState>();
+    final GlobalKey<_CounterLeafState> second = GlobalKey<_CounterLeafState>();
+    const Key plain = Key('plain');
+    final Widget start = Column(children: <Widget>[_CounterLeaf(key: first)]);
+    // No GlobalKey of its own: only TwoColumnBody can keep this one alive.
+    const Widget end = _CounterLeaf(key: plain);
+    final Widget tail = _CounterLeaf(key: second);
+    addTearDown(tester.view.reset);
+
+    Future<void> show(String name) async {
+      _setViewport(tester, _viewport(name));
+      await tester.pumpWidget(
+        _testApp(
+          FoldablePage(
+            spansHinge: true,
+            child: TwoColumnBody(
+              single: <Widget>[start, const SizedBox(height: 8), end, tail],
+              start: <Widget>[start],
+              end: <Widget>[end, tail],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    await show('Slab iPhone');
+    final _CounterLeafState state = tester.state(find.byKey(plain));
+    state.increment();
+    for (final String name in <String>[
+      'Slab iPhone landscape symmetric cutout',
+      'iPhone Duo inner landscape',
+      'Android book half-opened',
+      'iPad portrait',
+      'Slab iPhone',
+    ]) {
+      await show(name);
+      expect(tester.state(find.byKey(plain)), same(state), reason: name);
+      expect(find.text('1'), findsOneWidget, reason: name);
+    }
+  });
+
+  testWidgets('TwoColumnRow and HingeHeader meet the hinge in LTR and RTL', (
+    WidgetTester tester,
+  ) async {
+    const Key start = Key('start');
+    const Key end = Key('end');
+    const Key header = Key('header');
+    final FoldableTestViewport duo = _viewport('iPhone Duo inner landscape');
+    _setViewport(tester, duo);
+    addTearDown(tester.view.reset);
+
+    for (final TextDirection direction in TextDirection.values) {
+      await tester.pumpWidget(
+        _testApp(
+          const FoldablePage(
+            spansHinge: true,
+            child: Column(
+              children: <Widget>[
+                HingeHeader(
+                  child: SizedBox(
+                    key: header,
+                    width: double.infinity,
+                    height: 48,
+                  ),
+                ),
+                TwoColumnRow(
+                  start: SizedBox(key: start, height: 100),
+                  end: SizedBox(key: end, height: 100),
+                ),
+              ],
+            ),
+          ),
+          direction,
+        ),
+      );
+      final bool ltr = direction == TextDirection.ltr;
+      final Rect left = tester.getRect(find.byKey(ltr ? start : end));
+      final Rect right = tester.getRect(find.byKey(ltr ? end : start));
+      expect(left.right, 455);
+      expect(right.left, 495);
+      expect(right.right, 951 - 85);
+      expect(
+        tester.getRect(find.byKey(header)).width,
+        tester.getRect(find.byKey(start)).width,
+      );
+    }
+  });
+
+  testWidgets('HideWhileTyping yields pinned chrome only when space is short', (
+    WidgetTester tester,
+  ) async {
+    const Key bar = Key('bar');
+    addTearDown(tester.view.reset);
+
+    Future<bool> visible(String name, double keyboard) async {
+      _setViewport(tester, _viewport(name), keyboard: keyboard);
+      await tester.pumpWidget(
+        _testApp(
+          const FoldablePage(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: HideWhileTyping(child: SizedBox(key: bar, height: 60)),
+            ),
+          ),
+        ),
+      );
+      return find.byKey(bar).evaluate().isNotEmpty;
+    }
+
+    expect(await visible('Slab iPhone', 336), isTrue);
+    expect(await visible('Slab iPhone landscape symmetric cutout', 0), isTrue);
+    expect(
+      await visible('Slab iPhone landscape symmetric cutout', 209),
+      isFalse,
+    );
+  });
+
+  testWidgets('CreaseSplit splits in tabletop and falls back elsewhere', (
+    WidgetTester tester,
+  ) async {
+    const Key visual = Key('visual');
+    const Key controls = Key('controls');
+    const Key fallback = Key('fallback');
+    addTearDown(tester.view.reset);
+
+    Future<void> show(String name) async {
+      _setViewport(tester, _viewport(name));
+      await tester.pumpWidget(
+        _testApp(
+          const Column(
+            children: <Widget>[
+              SizedBox(height: 56),
+              Expanded(
+                child: CreaseSplit(
+                  visual: SizedBox.expand(key: visual),
+                  controls: SizedBox.expand(key: controls),
+                  fallback: SizedBox.expand(key: fallback),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show('Android Flip tabletop');
+    expect(tester.getRect(find.byKey(visual)).bottom, 457);
+    expect(tester.getRect(find.byKey(controls)).top, 457);
+    await show('Slab iPhone');
+    expect(find.byKey(fallback), findsOneWidget);
+  });
+
+  testWidgets('CenteredPane caps width and works under intrinsics', (
+    WidgetTester tester,
+  ) async {
+    const Key child = Key('capped');
+    addTearDown(tester.view.reset);
+    for (final (String, double) c in <(String, double)>[
+      ('Slab iPhone', 393),
+      ('Android tablet / DeX', FoldableBreakpoints.maxListWidth),
+    ]) {
+      _setViewport(tester, _viewport(c.$1));
+      await tester.pumpWidget(
+        _testApp(
+          const Align(
+            alignment: Alignment.topCenter,
+            child: IntrinsicHeight(
+              child: CenteredPane(
+                child: SizedBox(key: child, width: double.infinity, height: 40),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.byKey(child)).width, c.$2, reason: c.$1);
+    }
+  });
+
   testWidgets('flat fold crease stays full-width', (WidgetTester tester) async {
     const Key childKey = Key('flat_fold_child');
     tester.view.devicePixelRatio = 1.0;

@@ -27,7 +27,13 @@ End-to-end migration workflow to audit any native Android app (Jetpack Compose o
 
 ---
 
-## 5-Phase Migration Workflow
+Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill is installed.
+
+## Migration Workflow
+
+### Phase 0 — Agree on the Target
+1. Read the project's own instructions first. If they restrict tests, commits or generated files, follow them, and list the tests you would add instead.
+2. Default goal: **portrait phones keep their look, everything else adapts.** Get there with changes that do nothing at portrait phone sizes, never by keeping a portrait lock "to protect the UI".
 
 ### Phase 1 — Audit & Classify Screens
 1. Run the diagnostic script from the target project root:
@@ -79,6 +85,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
    ./gradlew :app:connectedDebugAndroidTest
    ```
 3. Verify manually on Android Studio emulators (**Resizable**, **7.6" Fold-in**, **6.7" Flip**, **Tablet / Desktop**) via **Extended Controls (`...`) → Virtual Sensors → Hinge Angle** or the toolbar posture selector.
+4. **Look at every screen.** A clean build does not show that a layout is right. For each screen, dialog and sheet, take screenshots at each size in the matrix below (`adb shell wm size` / `wm density` on an emulator, then `wm size reset`), then again with large text and with the keyboard open. Check: nothing across the crease, nothing under the side strip, backdrops reach the edges, no clipped text, lines not over about 80 characters. Compare portrait-phone screenshots with the original build.
+5. Exercise state live: open a dialog in portrait and then rotate; scroll and then unfold; type and then rotate. Data must load once.
 
 ---
 
@@ -94,12 +102,16 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Use `enableEdgeToEdge()` and `WindowInsets`** (`safeDrawing`, `systemBars`, `ime`) on every edge; never hardcode status-bar or cutout heights.
 - **Respect reduced motion** (`ValueAnimator.areAnimatorsEnabled()` / `Settings.Global.ANIMATOR_DURATION_SCALE`).
 - **Quantize image decode extents** (`FoldableMotion.quantizedCacheExtent`) during continuous window resizing.
+- **Treat edges as physical.** `FoldingFeature.bounds` and side cutouts do not mirror in RTL. Use `Modifier.absolutePadding`, `absoluteOffset` and `Gravity.LEFT/RIGHT` for them, not `start`/`end`.
+- **Subtract side insets** (`systemBars` ∪ `displayCutout`) before choosing columns or a pane: a cutout or a side navigation bar takes real width in landscape.
 
 ### MUST NOT DO
 - **Never lock `android:screenOrientation="portrait"` or `requestedOrientation`** on displays with `smallestWidth >= 600.dp`.
 - **Never rely on API 36 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY`** (removed and ignored in API 37).
 - **Never branch layout on `Build.MODEL`, `Configuration.orientation`, or `resources.displayMetrics`**.
 - **Never put critical tap targets or text across a separating `FoldingFeature`**.
+- **Never split a form, or a page with one group of content**, just because it is wide. Split dashboards, hero + list, calendar + events.
+- **Never decide a dialog's or sheet's layout before opening it**: it can be rotated or folded while open.
 
 ---
 

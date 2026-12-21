@@ -27,7 +27,62 @@ print_hits() {
       echo "  [INFO] $label"
     fi
     echo "$hits" | head -n 15 | sed 's/^/    /'
+    local total
+    total=$(echo "$hits" | wc -l | tr -d ' ')
+    if [ "$total" -gt 15 ]; then echo "    ... and $((total - 15)) more"; fi
   fi
+}
+
+# Prints one plist array. iPhones (iPhone Duo included) read the base key and
+# only iPads read `~ipad`, so searching the whole file hides a locked iPhone.
+plist_array() {
+  awk -v key="<key>$2</key>" '
+    index($0, key) { on = 1; next }
+    on && /<\/array>|<array\/>/ { exit }
+    on { print }
+  ' "$1"
+}
+
+# check_orientations <label> <text holding the orientation names>
+check_orientations() {
+  local missing="" o
+  for o in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do
+    if ! echo "$2" | grep -qE "UIInterfaceOrientation${o}([^A-Za-z]|\$)"; then missing="$missing $o"; fi
+  done
+  if [ -n "$missing" ]; then
+    warn "$1 is missing:$missing"
+  else
+    echo "    [OK] $1 has all 4 orientations"
+  fi
+}
+
+# check_plist_orientations <plist> <pbxproj files>
+check_plist_orientations() {
+  local key="UISupportedInterfaceOrientations" base ipad generated
+  base=$(plist_array "$1" "$key")
+  ipad=$(plist_array "$1" "$key~ipad")
+  if [ -n "$base" ]; then
+    check_orientations "iPhone array $key in $1" "$base"
+  else
+    # Projects that generate their Info.plist keep the list in build settings.
+    generated=$(grep -hE "INFOPLIST_KEY_${key}(_iPhone)? =" $2 /dev/null 2>/dev/null | sort -u || true)
+    if [ -n "$generated" ]; then
+      while IFS= read -r line; do
+        check_orientations "iPhone build setting INFOPLIST_KEY_$key" "$line"
+      done <<< "$generated"
+    else
+      warn "No $key for iPhone in $1 or in the build settings"
+    fi
+  fi
+  if [ -n "$ipad" ]; then check_orientations "iPad array $key~ipad in $1" "$ipad"; fi
+}
+
+# Drops `file:line:text` hits whose file also matches the pattern.
+without_files_matching() {
+  local hit
+  while IFS= read -r hit; do
+    if ! grep -qE "$1" "${hit%%:*}"; then echo "$hit"; fi
+  done
 }
 
 echo "============================================================"
@@ -88,33 +143,25 @@ fi
 echo ""
 echo "[2/10] iOS Info.plist, Xcode Project & Native Fold Bridge"
 PLISTS=$(find ios -maxdepth 3 -name "Info.plist" 2>/dev/null || true)
+PBXPROJS=$(find ios -maxdepth 2 -name "project.pbxproj" 2>/dev/null || true)
 if [ -n "$PLISTS" ]; then
   for plist in $PLISTS; do
     if grep -q "NSExtension" "$plist"; then
       continue
     fi
     echo "  Checking $plist:"
-    if grep -q "UIInterfaceOrientationLandscapeLeft" "$plist" && grep -q "UIInterfaceOrientationLandscapeRight" "$plist"; then
-      echo "    [OK] Landscape orientations enabled"
-    else
-      warn "Missing LandscapeLeft/LandscapeRight in $plist"
-    fi
-    if grep -q "UIInterfaceOrientationPortraitUpsideDown" "$plist"; then
-      echo "    [OK] PortraitUpsideDown enabled (required for 4-way unfolded iPhone Duo rotation)"
-    else
-      warn "Missing UIInterfaceOrientationPortraitUpsideDown in $plist"
-    fi
+    check_plist_orientations "$plist" "$PBXPROJS"
     if grep -A1 "UIRequiresFullScreen" "$plist" | grep -q "<true/>"; then
       warn "UIRequiresFullScreen is true in $plist (blocks Split View / multi-window)"
     fi
-    if grep -q "UIApplicationSceneManifest" "$plist"; then
+    if grep -q "UIApplicationSceneManifest" "$plist" ||
+      grep -q "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES" $PBXPROJS /dev/null 2>/dev/null; then
       echo "    [OK] UIApplicationSceneManifest present (UIScene lifecycle)"
     else
       warn "Missing UIApplicationSceneManifest in $plist (required on iOS 27+ / Flutter 3.41+)"
     fi
   done
 
-  PBXPROJS=$(find ios -maxdepth 2 -name "project.pbxproj" 2>/dev/null || true)
   for pbx in $PBXPROJS; do
     if grep -qE 'TARGETED_DEVICE_FAMILY = 1;|TARGETED_DEVICE_FAMILY = "1";' "$pbx"; then
       warn "TARGETED_DEVICE_FAMILY is iPhone-only (1) in $pbx; set \"1,2\" for large-screen/iPad support"
@@ -126,7 +173,7 @@ if [ -n "$PLISTS" ]; then
   SWIFT_BRIDGE=$(find ios -maxdepth 3 -name "*FoldGeometry*.swift" 2>/dev/null || true)
   if [ -n "$SWIFT_BRIDGE" ]; then
     echo "  [OK] iOS fold bridge found: $SWIFT_BRIDGE"
-    BRIDGE_BASE=$(basename "$SWIFT_BRIDGE")
+    BRIDGE_BASE=$(basename "$(echo "$SWIFT_BRIDGE" | head -n 1)")
     REGISTERED=0
     for pbx in $PBXPROJS; do
       if grep -q "$BRIDGE_BASE" "$pbx"; then
@@ -153,11 +200,11 @@ fi
 echo ""
 echo "[3/10] Dart Orientation Locks & Layout Anti-Patterns (lib/)"
 if [ -d "lib" ]; then
-  ORIENT_CALLS=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "setPreferredOrientations" lib/ 2>/dev/null || true)
+  ORIENT_CALLS=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "setPreferredOrientations" lib/ 2>/dev/null | without_files_matching "FoldableOrientationPolicy|shortestSide" || true)
   if [ -n "$ORIENT_CALLS" ]; then
     print_hits "setPreferredOrientations calls (verify dynamic shortestSide >= 600 policy):" "$ORIENT_CALLS" 1
   else
-    echo "  [OK] No hardcoded setPreferredOrientations calls"
+    echo "  [OK] No setPreferredOrientations call outside a display-size policy"
   fi
 
   ORIENT_BUILDER=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\bOrientationBuilder\b|MediaQuery\.orientationOf" lib/ 2>/dev/null || true)
@@ -190,6 +237,11 @@ if [ -d "lib" ]; then
   if [ -z "$SCREENUTIL" ] && [ -z "$WPHP" ] && [ -z "$MQ_SIZE" ] && [ -z "$HARD_RATIO" ]; then
     echo "  [OK] No static sizing or hardcoded phone-ratio anti-patterns detected"
   fi
+fi
+
+if [ -d "lib" ]; then
+  KEYBOARD=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "viewInsetsOf\(|\.viewInsets\b" lib/ 2>/dev/null || true)
+  print_hits "viewInsets reads (always 0 inside the body of a Scaffold that resizes for the keyboard):" "$KEYBOARD" 0
 fi
 
 echo ""
@@ -229,11 +281,37 @@ fi
 echo ""
 echo "[7/10] Raw Overlays, Dialogs & Bottom Sheets (lib/)"
 if [ -d "lib" ]; then
-  OVERLAYS=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(OverlayEntry|OverlayPortal|showGeneralDialog)\b" lib/ 2>/dev/null || true)
+  OVERLAYS=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(OverlayEntry|OverlayPortal)\b" lib/ 2>/dev/null | without_files_matching "DisplayFeatureSubScreen|FoldPaneConfiner|FoldableOverlay|separatingVerticalFeature" || true)
   if [ -n "$OVERLAYS" ]; then
-    print_hits "Raw OverlayEntry / OverlayPortal / showGeneralDialog (must manually confine clear of safe areas & hinges):" "$OVERLAYS" 1
+    print_hits "OverlayEntry / OverlayPortal in files with no hinge handling (fine for pure decoration):" "$OVERLAYS" 1
   else
-    echo "  [OK] No raw OverlayEntry, OverlayPortal, or showGeneralDialog found"
+    echo "  [OK] Every raw overlay is in a file that handles hinges"
+  fi
+  GENERAL_DIALOGS=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "showGeneralDialog" lib/ 2>/dev/null | without_files_matching "SafeArea\\(|FoldableOverlay|FoldPaneConfiner" || true)
+  print_hits "showGeneralDialog in files with no SafeArea (content runs under a side status strip):" "$GENERAL_DIALOGS" 1
+  # A side status strip (iPhone Duo cover) covers a sheet that ignores side insets.
+  UNSAFE_SHEETS=$(find lib -name '*.dart' ! -path '*/build/*' ! -path '*/.dart_tool/*' -print0 | xargs -0 awk '
+    function finish() {
+      if (block != "" && block !~ /useSafeArea: *true|SafeArea\(/) print file ":" start ": " head
+      block = ""; depth = 0
+    }
+    FNR == 1 { finish() }
+    block == "" && /showModalBottomSheet *[<(]/ && !/^ *\/\// {
+      file = FILENAME; start = FNR; sub(/.*showModalBottomSheet/, "showModalBottomSheet")
+      head = $0; block = " "
+    }
+    block != "" {
+      block = block $0
+      opened = gsub(/\(/, "("); closed = gsub(/\)/, ")"); depth += opened - closed
+      if (depth <= 0 && (opened || closed)) finish()
+    }
+    END { finish() }
+  ' 2>/dev/null || true)
+  if [ -n "$UNSAFE_SHEETS" ]; then
+    NO_SAFE_AREA=$(echo "$UNSAFE_SHEETS" | without_files_matching "SafeArea\\(")
+    print_hits "showModalBottomSheet in files with no SafeArea (content runs under a side status strip):" "$NO_SAFE_AREA" 1
+    print_hits "showModalBottomSheet without useSafeArea: true (check that the SafeArea in the same file covers it):" \
+      "$(echo "$UNSAFE_SHEETS" | grep -vxF "${NO_SAFE_AREA:-/}" || true)" 0
   fi
   MODAL_COUNT=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(showDialog|showModalBottomSheet)\b" lib/ 2>/dev/null | wc -l | tr -d ' ' || true)
   echo "  [INFO] showDialog / showModalBottomSheet call sites to review for width caps & scrollability: ${MODAL_COUNT:-0}"

@@ -11,8 +11,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +32,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -300,10 +305,17 @@ data class FoldableState(
     val separatingVerticalBoundsDp: PaneBoundsDp? = null,
     val separatingHorizontalBoundsDp: PaneBoundsDp? = null,
     val posture: DeviceFoldPosture = DeviceFoldPosture.FLAT,
+    val leftInsetDp: Float = 0f,
+    val rightInsetDp: Float = 0f,
 ) {
     val widthClass: WindowWidthClass get() = FoldableBreakpoints.widthClassOf(windowWidthDp)
     val heightClass: WindowHeightClass get() = FoldableBreakpoints.heightClassOf(windowHeightDp)
-    val isTwoColumn: Boolean get() = FoldableBreakpoints.isTwoColumnOf(windowWidthDp, windowHeightDp)
+    val isTwoColumn: Boolean
+        get() = FoldableBreakpoints.isTwoColumnOf(
+            windowWidthDp,
+            windowHeightDp,
+            leftInsetDp + rightInsetDp,
+        )
     val isSidePane: Boolean get() = FoldableBreakpoints.isSidePaneOf(windowWidthDp, windowHeightDp)
     val isLargeScreen: Boolean get() = windowWidthDp >= FoldableBreakpoints.LARGE_WIDTH_MIN
     val prefersNavigationRail: Boolean
@@ -318,7 +330,12 @@ fun ProvideFoldableState(
     content: @Composable () -> Unit,
 ) {
     val config = LocalConfiguration.current
-    val density = LocalDensity.current.density.takeIf { it > 0f } ?: 1f
+    val localDensity = LocalDensity.current
+    val density = localDensity.density.takeIf { it > 0f } ?: 1f
+    // No IME here: it would rebuild the whole tree on every keyboard frame.
+    val sideInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val leftInsetPx = sideInsets.getLeft(localDensity, LayoutDirection.Ltr)
+    val rightInsetPx = sideInsets.getRight(localDensity, LayoutDirection.Ltr)
     val layoutInfo by remember(activity) {
         WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity)
     }.collectAsStateWithLifecycle(initialValue = WindowLayoutInfo(emptyList()))
@@ -329,7 +346,7 @@ fun ProvideFoldableState(
     val features = remember(layoutInfo) {
         layoutInfo.displayFeatures.filterIsInstance<FoldingFeature>()
     }
-    val state = remember(metrics, features, density) {
+    val state = remember(metrics, features, density, leftInsetPx, rightInsetPx) {
         val wPx = metrics.width()
         val hPx = metrics.height()
         val v = FoldableBreakpoints.verticalFoldingFeatureOf(features, wPx, hPx)
@@ -341,6 +358,8 @@ fun ProvideFoldableState(
             separatingVerticalBoundsDp = v?.bounds?.toBoundsDp(density),
             separatingHorizontalBoundsDp = h?.bounds?.toBoundsDp(density),
             posture = FoldableBreakpoints.postureOf(features, wPx, hPx),
+            leftInsetDp = leftInsetPx / density,
+            rightInsetDp = rightInsetPx / density,
         )
     }
 
@@ -354,11 +373,12 @@ private fun Rect.toBoundsDp(density: Float): PaneBoundsDp = PaneBoundsDp(
     bottom = bottom / density,
 )
 
+/** Must fill the window: hinge bounds are window coordinates. */
 @Composable
 fun FoldPaneConfiner(
     modifier: Modifier = Modifier,
-    leftPaddingDp: Float = 0f,
-    rightPaddingDp: Float = 0f,
+    leftPaddingDp: Float = LocalFoldableState.current.leftInsetDp,
+    rightPaddingDp: Float = LocalFoldableState.current.rightInsetDp,
     content: @Composable () -> Unit,
 ) {
     val state = LocalFoldableState.current
@@ -382,20 +402,22 @@ fun FoldPaneConfiner(
         )
     }
     val duration = FoldableMotion.durationMs(context)
-    val startPad by animateDpAsState(
+    val leftPad by animateDpAsState(
         targetValue = (confinement?.leftInsetDp ?: 0f).dp,
         animationSpec = tween(durationMillis = duration),
-        label = "foldPaneStart",
+        label = "foldPaneLeft",
     )
-    val endPad by animateDpAsState(
+    val rightPad by animateDpAsState(
         targetValue = (confinement?.rightInsetDp ?: 0f).dp,
         animationSpec = tween(durationMillis = duration),
-        label = "foldPaneEnd",
+        label = "foldPaneRight",
     )
     val scopedState = if (confinement != null) {
         state.copy(
             windowWidthDp = confinement.paneWidthDp,
             separatingVerticalBoundsDp = null,
+            leftInsetDp = if (confinement.useRightPane) 0f else state.leftInsetDp,
+            rightInsetDp = if (confinement.useRightPane) state.rightInsetDp else 0f,
         )
     } else {
         state
@@ -404,7 +426,8 @@ fun FoldPaneConfiner(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(start = startPad, end = endPad),
+            // Absolute, not start/end: the hinge does not move in RTL.
+            .absolutePadding(left = leftPad, right = rightPad),
     ) {
         CompositionLocalProvider(LocalFoldableState provides scopedState, content = content)
     }
@@ -416,14 +439,18 @@ fun ResponsiveContentBody(
     maxWidth: Dp = FoldableBreakpoints.MAX_READING_WIDTH.dp,
     content: @Composable (availableHeight: Dp) -> Unit,
 ) {
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Box(modifier = Modifier.widthIn(max = maxWidth)) {
-            content(maxHeight)
+    // Measured outside the scroll, inside which maxHeight is always infinite.
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val availableHeight = maxHeight
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(modifier = Modifier.widthIn(max = maxWidth)) {
+                content(availableHeight)
+            }
         }
     }
 }

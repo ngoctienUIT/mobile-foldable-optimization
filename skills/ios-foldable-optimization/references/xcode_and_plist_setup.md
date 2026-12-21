@@ -5,7 +5,7 @@
 Foldable iPhones (e.g. iPhone Duo) report `UIDevice.current.userInterfaceIdiom == .phone`, and the inner display ignores portrait-only locks in `UISupportedInterfaceOrientations`.
 
 In `<Target>/Info.plist`:
-1. Enable all 4 orientations in `UISupportedInterfaceOrientations` (matching `UISupportedInterfaceOrientations~ipad`), and let `FoldableOrientationPolicy.supportedOrientations(for:)` restrict slab phones / folded outer screens (`shortestSide < 600pt`) to 3-way rotation:
+1. Enable all 4 orientations in `UISupportedInterfaceOrientations`. iPhones, iPhone Duo included, read this array; only iPads read `UISupportedInterfaceOrientations~ipad`, so a full `~ipad` list does not help them. Projects without the key in `Info.plist` set it with `INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone` in the build settings. Then let `FoldableOrientationPolicy.supportedOrientations(for:)` restrict slab phones / folded outer screens (`shortestSide < 600pt`) to 3-way rotation:
    ```xml
    <key>UISupportedInterfaceOrientations</key>
    <array>

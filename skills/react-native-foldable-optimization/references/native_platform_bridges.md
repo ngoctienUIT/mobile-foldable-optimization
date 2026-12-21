@@ -128,7 +128,7 @@ Register `FoldGeometryModule` in a `ReactPackage` (`FoldGeometryPackage.kt`) and
 ## 3. iOS Setup (`Info.plist`, `project.pbxproj`, `FoldGeometryModule.swift`/`.m`)
 
 ### `Info.plist` & `project.pbxproj`
-- Enable all 4 orientations in `UISupportedInterfaceOrientations`.
+- Enable all 4 orientations in `UISupportedInterfaceOrientations`. iPhones, iPhone Duo included, read this array; only iPads read the `~ipad` one, so a full `~ipad` list does not help them.
 - Remove `<key>UIRequiresFullScreen</key><true/>`.
 - Verify `UIApplicationSceneManifest` (`UIScene` lifecycle).
 - Set `TARGETED_DEVICE_FAMILY = "1,2";` across Debug/Release/Profile.

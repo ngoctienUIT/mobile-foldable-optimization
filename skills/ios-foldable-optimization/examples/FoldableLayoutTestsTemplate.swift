@@ -95,6 +95,23 @@ final class FoldableLayoutTestsTemplate: XCTestCase {
         XCTAssertNil(tooNarrow)
     }
 
+    @MainActor
+    func testPaneGuideStaysOnTheSameSideInRTL() {
+        let geometry = FoldGeometry(
+            hingeStatus: .partiallyOpen,
+            regions: [FoldRegion(isDivision: true, isActive: true, rect: CGRect(x: 455, y: 0, width: 40, height: 669))]
+        )
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+            let view = UIView(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+            view.semanticContentAttribute = direction
+            let helper = FoldablePaneLayoutHelper()
+            helper.install(in: view)
+            helper.update(in: view, geometry: geometry)
+            view.layoutIfNeeded()
+            XCTAssertEqual(helper.guide.layoutFrame, CGRect(x: 495, y: 0, width: 456, height: 669))
+        }
+    }
+
     func testSlabPhoneFilterAndCacheQuantization() {
         XCTAssertTrue(FoldableBreakpoints.isSlabPhone(CGSize(width: 440, height: 956)))
         XCTAssertFalse(FoldableBreakpoints.isSlabPhone(CGSize(width: 466, height: 678)))

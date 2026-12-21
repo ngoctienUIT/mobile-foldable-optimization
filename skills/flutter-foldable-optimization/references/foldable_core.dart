@@ -10,6 +10,7 @@ import 'dart:ui'
         PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -391,11 +392,10 @@ class _FoldBridgeScopeState extends State<FoldBridgeScope> {
   }
 }
 
+/// Rotation follows the physical display: phones and folded cover screens
+/// (shortest side < 600dp) rotate between portrait and both landscapes;
+/// unfolded foldables and tablets also allow upside-down portrait.
 abstract final class FoldableOrientationPolicy {
-  static const List<DeviceOrientation> portraitOnly = <DeviceOrientation>[
-    DeviceOrientation.portraitUp,
-  ];
-
   static const List<DeviceOrientation> freeRotation = <DeviceOrientation>[
     DeviceOrientation.portraitUp,
     DeviceOrientation.landscapeLeft,
@@ -417,9 +417,8 @@ abstract final class FoldableOrientationPolicy {
   static bool? _upsideDownApplied;
 
   static Future<void> apply(Size displaySize) async {
-    final bool allowUpsideDown = FoldableBreakpoints.supportsUpsideDownRotationOf(
-      displaySize,
-    );
+    final bool allowUpsideDown =
+        FoldableBreakpoints.supportsUpsideDownRotationOf(displaySize);
     if (_upsideDownApplied == allowUpsideDown) return;
     _upsideDownApplied = allowUpsideDown;
     await SystemChrome.setPreferredOrientations(
@@ -754,7 +753,9 @@ abstract final class FoldableBreakpoints {
       }
       final bool isVertical = feature.bounds.width < feature.bounds.height;
       if (isVertical != vertical) continue;
-      final double span = vertical ? feature.bounds.height : feature.bounds.width;
+      final double span = vertical
+          ? feature.bounds.height
+          : feature.bounds.width;
       final double axis = vertical ? size.height : size.width;
       if (axis <= 0 || span < axis * 0.5) continue;
       return feature;
@@ -762,10 +763,7 @@ abstract final class FoldableBreakpoints {
     return null;
   }
 
-  static DeviceFoldPosture postureOf(
-    List<DisplayFeature> features,
-    Size size,
-  ) {
+  static DeviceFoldPosture postureOf(List<DisplayFeature> features, Size size) {
     final DisplayFeature? vertical = verticalDisplayFeatureOf(features, size);
     if (vertical != null &&
         vertical.state == DisplayFeatureState.postureHalfOpened) {
@@ -820,6 +818,12 @@ extension FoldableContext on BuildContext {
   double get contentScale => FoldableBreakpoints.scaleOf(windowSize);
   double get maxContentWidth => FoldableBreakpoints.maxContentWidth;
 
+  /// Side gutter that centres a 560dp column; 16 on phones.
+  double get centeredInset => FoldableBreakpoints.centeredInsetOf(
+    windowWidth,
+    cap: FoldableBreakpoints.maxReadingWidth,
+  );
+
   Widget constrained({required Widget child, double? maxWidth}) {
     return Center(
       child: ConstrainedBox(
@@ -839,14 +843,18 @@ extension FoldableContext on BuildContext {
     );
   }
 
-  List<DisplayFeature> get displayFeatures => MediaQuery.displayFeaturesOf(this);
+  List<DisplayFeature> get displayFeatures =>
+      MediaQuery.displayFeaturesOf(this);
   FoldGeometry? get foldGeometry => FoldGeometryScope.maybeOf(this);
 
   DisplayFeature? get verticalDisplayFeature =>
       FoldableBreakpoints.verticalDisplayFeatureOf(displayFeatures, windowSize);
 
   DisplayFeature? get horizontalDisplayFeature =>
-      FoldableBreakpoints.horizontalDisplayFeatureOf(displayFeatures, windowSize);
+      FoldableBreakpoints.horizontalDisplayFeatureOf(
+        displayFeatures,
+        windowSize,
+      );
 
   DeviceFoldPosture get foldPosture =>
       FoldableBreakpoints.postureOf(displayFeatures, windowSize);
@@ -1150,9 +1158,10 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
         },
       ),
       builder: (context, child) {
+        final EdgeInsets padding = _effectivePadding(windowSize.width);
         return Padding(
-          padding: _effectivePadding(windowSize.width),
-          child: child,
+          padding: padding,
+          child: PageBleed.add(context, padding, child!),
         );
       },
     );
@@ -1160,7 +1169,11 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
 }
 
 /// Applies a subtle fade when discrete layout modes change (for example,
-/// `twoColumns`, `isCompactHeight`, or `tilesPerRow`) while keeping state.
+/// `twoColumns`, `isCompactHeight`, or `tilesPerRow`).
+///
+/// It keeps its own subtree mounted, but a widget that moves to a different
+/// parent inside [child] still loses its State. Give such widgets a GlobalKey,
+/// as `TwoColumnBody` in foldable_layouts.dart does.
 class AdaptiveLayoutTransition extends StatefulWidget {
   const AdaptiveLayoutTransition({
     super.key,
@@ -1274,4 +1287,325 @@ class ResponsiveContentBody extends StatelessWidget {
       },
     );
   }
+}
+
+/// App root wrapper for `MaterialApp.builder`: feeds iOS fold geometry into
+/// `MediaQuery.displayFeatures` and keeps rotation in step with the physical
+/// display. Hinges and side insets are handled per route by [FoldablePage], so
+/// dialogs and the navigation shell still see the real window.
+class FoldableRoot extends StatefulWidget {
+  const FoldableRoot({super.key, this.source, required this.child});
+
+  final FoldGeometrySource? source;
+  final Widget child;
+
+  @override
+  State<FoldableRoot> createState() => _FoldableRootState();
+}
+
+class _FoldableRootState extends State<FoldableRoot> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Depend on size so moving between the cover and inner display
+    // re-evaluates; the policy dedupes, so repeats never reach the platform.
+    MediaQuery.sizeOf(context);
+    FoldableOrientationPolicy.applyForView(View.of(context));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FoldBridgeScope(source: widget.source, child: widget.child);
+}
+
+/// Frame of every full-screen route. Turns side insets (iPhone Duo status
+/// strip, landscape notch, a navigation rail) into real layout space and,
+/// unless [spansHinge], keeps the page on one side of a separating hinge.
+///
+/// Portrait phones get zero padding and an unchanged `MediaQuery`. Put it in the
+/// router's page builder so one edit covers every route.
+class FoldablePage extends StatelessWidget {
+  const FoldablePage({
+    super.key,
+    required this.child,
+    this.spansHinge = false,
+    this.background,
+  });
+
+  final Widget child;
+
+  /// For pages that place their own columns on either side of the hinge.
+  final bool spansHinge;
+
+  /// Colour of the strips around the page. By default the page's own `Scaffold`
+  /// colour is used; set it for pages without an opaque `Material`.
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget page = TypingSpace(child: child);
+    return _PageFrame(
+      background: background,
+      isFramed:
+          MediaQuery.paddingOf(context).horizontal > 0 ||
+          context.separatingVerticalFeature != null,
+      child: spansHinge
+          ? _SideInsets(child: page)
+          : FoldableOverlay(child: page),
+    );
+  }
+}
+
+/// [FoldablePage] without a frame colour, for full-screen `showGeneralDialog`
+/// content and other custom routes.
+class FoldableOverlay extends StatelessWidget {
+  const FoldableOverlay({super.key, required this.child});
+
+  final Widget child;
+
+  // No slide between panes: mid-animation widths are narrower than any device
+  // and overflow content that fits both the start and the end state.
+  @override
+  Widget build(BuildContext context) => FoldPaneConfiner(
+    duration: Duration.zero,
+    child: _SideInsets(child: child),
+  );
+}
+
+/// Moves side insets out of `MediaQuery.padding` into real layout space.
+class _SideInsets extends StatelessWidget {
+  const _SideInsets({required this.child});
+
+  final Widget child;
+
+  static MediaQueryData _trimmed(MediaQueryData mq, double left, double right) {
+    if (left == 0 && right == 0) return mq;
+    EdgeInsets trim(EdgeInsets e) => e.copyWith(
+      left: math.max(0, e.left - left),
+      right: math.max(0, e.right - right),
+    );
+    return mq.copyWith(
+      size: Size(math.max(0, mq.size.width - left - right), mq.size.height),
+      padding: trim(mq.padding),
+      viewPadding: trim(mq.viewPadding),
+      displayFeatures: <DisplayFeature>[
+        for (final DisplayFeature f in mq.displayFeatures)
+          DisplayFeature(
+            bounds: f.bounds.shift(Offset(-left, 0)),
+            type: f.type,
+            state: f.state,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final EdgeInsets padding = MediaQuery.paddingOf(context);
+    return Padding(
+      padding: EdgeInsets.only(left: padding.left, right: padding.right),
+      child: PageBleed.add(
+        context,
+        padding,
+        Builder(
+          builder: (BuildContext context) => MediaQuery(
+            data: _trimmed(MediaQuery.of(context), padding.left, padding.right),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fills the frame around an inset page with that page's own `Scaffold` colour,
+/// so side strips and the empty hinge pane do not read as a second surface.
+class _PageFrame extends SingleChildRenderObjectWidget {
+  const _PageFrame({
+    required this.background,
+    required this.isFramed,
+    required super.child,
+  });
+
+  final Color? background;
+  final bool isFramed;
+
+  @override
+  _RenderPageFrame createRenderObject(BuildContext context) =>
+      _RenderPageFrame(background, isFramed);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPageFrame renderObject) {
+    renderObject
+      ..background = background
+      ..isFramed = isFramed
+      ..markNeedsPaint();
+  }
+}
+
+class _RenderPageFrame extends RenderProxyBox {
+  _RenderPageFrame(this.background, this.isFramed);
+
+  Color? background;
+  bool isFramed;
+
+  /// The outermost opaque `Material` as tall as the page. Read while painting:
+  /// a colour change inside the page repaints up to the route's boundary, which
+  /// is above this box.
+  Color? _pageColor(RenderObject node) {
+    if (node is RenderBox &&
+        (!node.hasSize || node.size.height < size.height)) {
+      return null;
+    }
+    if (node is RenderPhysicalModel && node.color.a == 1) return node.color;
+    Color? found;
+    node.visitChildren((RenderObject child) => found ??= _pageColor(child));
+    return found;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final RenderBox? child = this.child;
+    if (isFramed && child != null) {
+      final Color? color = background ?? _pageColor(child);
+      if (color != null) {
+        context.canvas.drawRect(offset & size, Paint()..color = color);
+      }
+    }
+    super.paint(context, offset);
+  }
+}
+
+/// How far the page frame reaches past the content on either side, once hinge
+/// panes and side insets are taken off. [SideBleed] paints into it.
+class PageBleed extends InheritedWidget {
+  const PageBleed({super.key, required this.insets, required super.child});
+
+  final EdgeInsets insets;
+
+  static EdgeInsets of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PageBleed>()?.insets ??
+      EdgeInsets.zero;
+
+  static Widget add(BuildContext context, EdgeInsets extra, Widget child) =>
+      PageBleed(
+        insets:
+            of(context) + EdgeInsets.only(left: extra.left, right: extra.right),
+        child: child,
+      );
+
+  @override
+  bool updateShouldNotify(PageBleed oldWidget) => insets != oldWidget.insets;
+}
+
+/// Widens a page backdrop to the full page frame, so a gradient is not cut off
+/// along a notch, a navigation rail or a hinge. A plain pass-through where
+/// nothing was taken off.
+///
+/// An ancestor that clips to the page (a nested `Navigator`, a scroll view)
+/// still cuts it, so keep such ancestors as wide as the window.
+class SideBleed extends StatelessWidget {
+  const SideBleed({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final EdgeInsets bleed = PageBleed.of(context);
+    if (bleed.horizontal == 0) return child;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth + bleed.horizontal;
+        // A backdrop taller than its page (landscape, keyboard open) would make
+        // the Stack clip, sides included, so it reports no height of its own.
+        return SizedBox(
+          height: constraints.hasTightHeight ? null : 0,
+          child: OverflowBox(
+            alignment: Alignment(2 * bleed.left / bleed.horizontal - 1, -1),
+            minWidth: width,
+            maxWidth: width,
+            maxHeight: constraints.hasTightHeight ? null : double.infinity,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A [DecoratedBox] for bars whose colour differs from the page: the decoration
+/// reaches the page frame like [SideBleed], the child keeps its own width.
+class SideBleedBox extends StatelessWidget {
+  const SideBleedBox({
+    super.key,
+    required this.decoration,
+    required this.child,
+  });
+
+  final Decoration decoration;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    fit: StackFit.passthrough,
+    children: <Widget>[
+      Positioned.fill(
+        child: SideBleed(child: DecoratedBox(decoration: decoration)),
+      ),
+      child,
+    ],
+  );
+}
+
+/// Tells a page that the open keyboard leaves it too little height for its
+/// field and its pinned chrome together: a phone held sideways, a flip cover.
+///
+/// Must sit above the page's `Scaffold`, which removes the keyboard inset from
+/// its body's `MediaQuery`; [FoldablePage] already includes it.
+class TypingSpace extends StatelessWidget {
+  const TypingSpace({super.key, required this.child});
+
+  final Widget child;
+
+  static const double minHeight = 320;
+
+  static bool isCramped(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_TypingSpaceScope>()
+          ?.isCramped ??
+      false;
+
+  @override
+  Widget build(BuildContext context) {
+    final double keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return _TypingSpaceScope(
+      isCramped:
+          keyboard > 0 &&
+          MediaQuery.sizeOf(context).height - keyboard < minHeight,
+      child: child,
+    );
+  }
+}
+
+class _TypingSpaceScope extends InheritedWidget {
+  const _TypingSpaceScope({required this.isCramped, required super.child});
+
+  final bool isCramped;
+
+  @override
+  bool updateShouldNotify(_TypingSpaceScope oldWidget) =>
+      isCramped != oldWidget.isCramped;
+}
+
+/// Gives a pinned bar's or heading's height to the field while [TypingSpace] is
+/// cramped. Never wrap the field itself.
+class HideWhileTyping extends StatelessWidget {
+  const HideWhileTyping({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Offstage(offstage: TypingSpace.isCramped(context), child: child);
 }

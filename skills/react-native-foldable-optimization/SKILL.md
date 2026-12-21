@@ -26,7 +26,13 @@ End-to-end migration workflow to audit any React Native or Expo app, unlock nati
 
 ---
 
-## 5-Phase Migration Workflow
+Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill is installed.
+
+## Migration Workflow
+
+### Phase 0 — Agree on the Target
+1. Read the project's own instructions first. If they restrict tests, commits or generated files, follow them, and list the tests you would add instead.
+2. Default goal: **portrait phones keep their look, everything else adapts.** Get there with changes that do nothing at portrait phone sizes, never by keeping a portrait lock "to protect the UI".
 
 ### Phase 1 — Audit & Classify Screens
 1. Run the diagnostic script from the target project root:
@@ -45,7 +51,7 @@ End-to-end migration workflow to audit any React Native or Expo app, unlock nati
 1. Follow [references/native_platform_bridges.md](./references/native_platform_bridges.md):
    - **Expo `app.json`**: set `"orientation": "default"`, `"ios": { "supportsTablet": true }`.
    - **Android**: `resizeableActivity="true"` on `<application>` and `<activity>`, full `configChanges`, `windowSoftInputMode="adjustResize"`, remove `screenOrientation` locks, add `FoldGeometryModule.kt` + `FoldGeometryPackage.kt`.
-   - **iOS / iPhone Duo**: 4 orientations in `Info.plist`, remove `UIRequiresFullScreen`, verify `UIScene`, set `TARGETED_DEVICE_FAMILY = "1,2"`, add **and register** `FoldGeometryModule.swift` + `FoldGeometryModule.m` in `project.pbxproj`.
+   - **iOS / iPhone Duo**: 4 orientations in the iPhone array of `Info.plist` (not only `~ipad`), remove `UIRequiresFullScreen`, verify `UIScene`, set `TARGETED_DEVICE_FAMILY = "1,2"`, add **and register** `FoldGeometryModule.swift` + `FoldGeometryModule.m` in `project.pbxproj`.
 2. **Verify**:
    ```bash
    plutil -lint ios/*/Info.plist
@@ -72,6 +78,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 1. Copy [examples/foldableLayout.test.tsx](./examples/foldableLayout.test.tsx) into `src/core/foldable/__tests__/foldableLayout.test.tsx` (adjust import path) and run `npx jest`.
 2. Re-run `audit_rn_foldable.sh .`.
 3. Test on Android emulators (Resizable, Fold, Flip, Tablet API 36/37) via Extended Controls and iPhone Duo Simulator (Open / Close / Rotate / Fold / Split View).
+4. **Look at every screen.** A clean build does not show that a layout is right. For each screen, dialog and sheet, take screenshots at each size in the matrix below (iPhone Duo and slab simulators, `adb shell wm size` on an Android emulator), then again with large text and with the keyboard open. Check: nothing across the crease, nothing under the side strip, backdrops reach the edges, no clipped text, lines not over about 80 characters. Compare portrait-phone screenshots with the original build.
+5. Exercise state live: open a dialog in portrait and then rotate; scroll and then unfold; type and then rotate. Data must load once.
 
 ---
 
@@ -86,12 +94,17 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Keep portrait tablets & unfolded foldables single-column** (`width > height && usableWidth >= 720`).
 - **Respect `AccessibilityInfo.isReduceMotionEnabled()`** via `FoldableMotion.useReducedMotion()`.
 - **Flip logical `verticalBarEdge` (`leading`/`trailing`) in RTL** using `I18nManager.isRTL`.
+- **Return one tree for every posture.** Two `return` branches with `children` in different places remount the whole navigator on rotation. Keep one parent `<View>` and give content, rail and bar stable `key`s.
+- **Pass `supportedOrientations` to every `<Modal>`**; iOS otherwise presents it portrait-only on iPhones.
+- **Treat edges as physical.** Hinge bounds and rail edges do not mirror in RTL, but `flexDirection: 'row'` and `left`/`right` styles do (`I18nManager.doLeftAndRightSwapInRTL`).
 
 ### MUST NOT DO
 - **Never stream continuous `hinge.angle` over the JS bridge** (causes 60Hz bridge saturation & re-renders).
 - **Never lock orientation to portrait** in `app.json`, `AndroidManifest.xml`, or `Info.plist`.
 - **Never branch layout on `Platform.isPad` or hardcoded device model names**.
 - **Never place interactive controls or text across a separating hinge**.
+- **Never split a form, or a page with one group of content**, just because it is wide. Split dashboards, hero + list, calendar + events.
+- **Never decide a dialog's or sheet's layout before opening it**: it can be rotated or folded while open.
 
 ---
 

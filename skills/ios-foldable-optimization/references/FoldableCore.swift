@@ -541,6 +541,7 @@ public struct FoldableRootView<Content: View>: View {
 public struct FoldPaneConfiner<Content: View>: View {
     @Environment(\.foldGeometry) private var foldGeometry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     private let content: () -> Content
 
     public init(@ViewBuilder content: @escaping () -> Content) {
@@ -549,12 +550,23 @@ public struct FoldPaneConfiner<Content: View>: View {
 
     public var body: some View {
         GeometryReader { proxy in
+            // Hinge rects are physical window coordinates. `proxy.size` leaves
+            // out the safe area and `.leading` mirrors in RTL, so undo both.
+            let isRTL = layoutDirection == .rightToLeft
+            let safe = proxy.safeAreaInsets
+            let safeLeft = isRTL ? safe.trailing : safe.leading
+            let safeRight = isRTL ? safe.leading : safe.trailing
             let confinement = FoldableBreakpoints.resolvePaneConfinement(
-                windowSize: proxy.size,
-                leftInset: proxy.safeAreaInsets.leading,
-                rightInset: proxy.safeAreaInsets.trailing,
+                windowSize: CGSize(
+                    width: proxy.size.width + safeLeft + safeRight,
+                    height: proxy.size.height + safe.top + safe.bottom
+                ),
+                leftInset: safeLeft,
+                rightInset: safeRight,
                 geometry: foldGeometry
             )
+            let padLeft = max(0, (confinement?.leftInset ?? 0) - safeLeft)
+            let padRight = max(0, (confinement?.rightInset ?? 0) - safeRight)
             let scopedGeometry = confinement.map {
                 FoldGeometry(
                     hingeStatus: foldGeometry.hingeStatus,
@@ -567,8 +579,8 @@ public struct FoldPaneConfiner<Content: View>: View {
 
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.leading, confinement?.leftInset ?? 0)
-                .padding(.trailing, confinement?.rightInset ?? 0)
+                .padding(.leading, isRTL ? padRight : padLeft)
+                .padding(.trailing, isRTL ? padLeft : padRight)
                 .environment(\.foldGeometry, scopedGeometry)
                 .animation(
                     reduceMotion ? nil : .easeOut(duration: FoldableMotion.layoutDuration),
@@ -606,20 +618,23 @@ public struct ResponsiveContentBody<Content: View>: View {
 @MainActor
 public final class FoldablePaneLayoutHelper {
     public let guide = UILayoutGuide()
-    private var leadingConstraint: NSLayoutConstraint?
-    private var trailingConstraint: NSLayoutConstraint?
+    private var leftConstraint: NSLayoutConstraint?
+    private var rightConstraint: NSLayoutConstraint?
 
     public init() {}
 
     public func install(in view: UIView) {
         view.addLayoutGuide(guide)
-        leadingConstraint = guide.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-        trailingConstraint = view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        // Physical anchors: the hinge does not move in RTL.
+        let left = guide.leftAnchor.constraint(equalTo: view.leftAnchor)
+        let right = guide.rightAnchor.constraint(equalTo: view.rightAnchor)
+        leftConstraint = left
+        rightConstraint = right
         NSLayoutConstraint.activate([
             guide.topAnchor.constraint(equalTo: view.topAnchor),
             guide.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            leadingConstraint!,
-            trailingConstraint!,
+            left,
+            right,
         ])
     }
 
@@ -630,7 +645,7 @@ public final class FoldablePaneLayoutHelper {
             rightInset: view.safeAreaInsets.right,
             geometry: geometry
         )
-        leadingConstraint?.constant = confinement?.leftInset ?? 0
-        trailingConstraint?.constant = -(confinement?.rightInset ?? 0)
+        leftConstraint?.constant = confinement?.leftInset ?? 0
+        rightConstraint?.constant = -(confinement?.rightInset ?? 0)
     }
 }

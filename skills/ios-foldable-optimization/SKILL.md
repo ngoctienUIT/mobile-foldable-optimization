@@ -25,7 +25,13 @@ End-to-end migration workflow to audit any native iOS app (SwiftUI or UIKit), un
 
 ---
 
-## 5-Phase Migration Workflow
+Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill is installed.
+
+## Migration Workflow
+
+### Phase 0 — Agree on the Target
+1. Read the project's own instructions first. If they restrict tests, commits or generated files, follow them, and list the tests you would add instead.
+2. Default goal: **portrait phones keep their look, everything else adapts.** Get there with changes that do nothing at portrait phone sizes, never by keeping a portrait lock "to protect the UI".
 
 ### Phase 1 — Audit & Classify Screens
 1. Run the diagnostic script from the target project root:
@@ -42,7 +48,7 @@ End-to-end migration workflow to audit any native iOS app (SwiftUI or UIKit), un
 
 ### Phase 2 — Unlock Xcode, `Info.plist` & `UIScene`
 1. Follow [references/xcode_and_plist_setup.md](./references/xcode_and_plist_setup.md):
-   - Add all 4 orientations to `UISupportedInterfaceOrientations`.
+   - Add all 4 orientations to `UISupportedInterfaceOrientations` (the array iPhones read; `~ipad` is separate).
    - Remove `<key>UIRequiresFullScreen</key><true/>`.
    - Ensure `UIApplicationSceneManifest` points to `SceneDelegate.swift` (`UIScene` lifecycle).
    - Set `TARGETED_DEVICE_FAMILY = "1,2";` across Debug/Release/Profile.
@@ -75,6 +81,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 1. Copy [examples/FoldableLayoutTestsTemplate.swift](./examples/FoldableLayoutTestsTemplate.swift) into your `*Tests/` target and run unit/UI tests via Xcode or `xcodebuild test`.
 2. Re-run `audit_ios_foldable.sh .`.
 3. Test on **iPhone Duo Simulator** (Open / Close / Rotate / Fold / Split View dragging Home Indicator to either side), **iOS Resizable Simulator**, and **iPhone Mirroring**.
+4. **Look at every screen.** A clean build does not show that a layout is right. For each screen, dialog and sheet, take screenshots at each size in the matrix below (iPhone Duo and slab simulators, `xcrun simctl io <id> screenshot`), then again with large text and with the keyboard open. Check: nothing across the crease, nothing under the side strip, backdrops reach the edges, no clipped text, lines not over about 80 characters. Compare portrait-phone screenshots with the original build.
+5. Exercise state live: open a dialog in portrait and then rotate; scroll and then unfold; type and then rotate. Data must load once.
 
 ---
 
@@ -89,12 +97,17 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Keep portrait iPads & unfolded foldables single-column** (`width > height && usableWidth >= 720`).
 - **Drive orientation policy from physical `windowScene.screen.bounds`**, never window size, so Split View / Stage Manager never locks rotation.
 - **Respect `accessibilityReduceMotion` / `UIAccessibility.isReduceMotionEnabled`**.
+- **Keep one view identity across postures.** `if wide { Rail { Content() } } else { Tabs { Content() } }` gives `Content` two identities, and every rotation resets navigation and scroll. Swap only the chrome around it.
+- **Treat edges as physical.** Hinge rects, rail edges and side strips do not mirror in RTL, but `.leading`/`.trailing`, `safeAreaInsets.leading` and `leadingAnchor` do. Convert with `layoutDirection`, or use `leftAnchor`/`rightAnchor`.
+- **Fill the iPhone orientation array**, not only `UISupportedInterfaceOrientations~ipad`.
 
 ### MUST NOT DO
 - **Never stream continuous `hinge.angle`** (causes ~60Hz SwiftUI/UIKit layout thrashing).
 - **Never use `UIScreen.main` or `UIDevice.current.userInterfaceIdiom`** to decide layout columns or chrome.
 - **Never set `UIRequiresFullScreen = true`**.
 - **Never skip registering `FoldableCore.swift` in `project.pbxproj`** (disk-only Swift files will not compile in Xcode).
+- **Never split a form, or a page with one group of content**, just because it is wide. Split dashboards, hero + list, calendar + events.
+- **Never decide a dialog's or sheet's layout before opening it**: it can be rotated or folded while open.
 
 ---
 

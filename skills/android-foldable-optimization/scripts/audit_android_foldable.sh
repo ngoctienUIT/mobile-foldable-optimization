@@ -27,6 +27,9 @@ print_hits() {
       echo "  [INFO] $label"
     fi
     echo "$hits" | head -n 15 | sed 's/^/    /'
+    local total
+    total=$(echo "$hits" | wc -l | tr -d ' ')
+    if [ "$total" -gt 15 ]; then echo "    ... and $((total - 15)) more"; fi
   fi
 }
 

@@ -6,7 +6,7 @@ A multi-skill [skills.sh](https://skills.sh) repository providing 4 standalone A
 
 | Skill | Platform / Stack | Key Coverage | Install Flag |
 |---|---|---|---|
-| [flutter-foldable-optimization](./skills/flutter-foldable-optimization/SKILL.md) | Flutter (Dart + Android/iOS) | `DisplayFeature`, `FoldBridgeScope`, `FoldGeometryChannel.swift`, `FoldPaneConfiner`, adaptive `NavigationRail` | `--skill flutter-foldable-optimization` |
+| [flutter-foldable-optimization](./skills/flutter-foldable-optimization/SKILL.md) | Flutter (Dart + Android/iOS) | `DisplayFeature`, `FoldBridgeScope`, `FoldGeometryChannel.swift`, `FoldablePage` route frame, two-column and hinge layouts, adaptive `NavigationRail`, screenshot matrix | `--skill flutter-foldable-optimization` |
 | [android-foldable-optimization](./skills/android-foldable-optimization/SKILL.md) | Native Android (Kotlin, Compose & Views) | Jetpack WindowManager `FoldingFeature`, Android 16/17 (API 36/37), `NavigationSuiteScaffold`, `ListDetailPaneScaffold` | `--skill android-foldable-optimization` |
 | [ios-foldable-optimization](./skills/ios-foldable-optimization/SKILL.md) | Native iOS (Swift, SwiftUI & UIKit) | iOS 27.1+ `UIHingeInteraction`, `reservedRegions`, `verticalBarEdge`, `UIScene`, `UILayoutGuide`, iPhone Duo | `--skill ios-foldable-optimization` |
 | [react-native-foldable-optimization](./skills/react-native-foldable-optimization/SKILL.md) | React Native & Expo (TypeScript) | `useWindowDimensions`, Kotlin/Swift fold bridges, `FoldableProvider`, `FlatList` `numColumns`, adaptive rail | `--skill react-native-foldable-optimization` |
@@ -50,7 +50,7 @@ npx skills add ngoctienUIT/mobile-foldable-optimization --skill react-native-fol
 
 ## Example Prompts
 
-- **Flutter**: *"Audit this Flutter app for foldable readiness and add `FoldBridgeScope` + `FoldPaneConfiner`."*
+- **Flutter**: *"Audit this Flutter app for foldable readiness and make it adapt when rotated and unfolded, with portrait phones unchanged."*
 - **Android**: *"Audit this Android app for API 36/37 resizability, migrate bottom navigation to `NavigationSuiteScaffold`, and handle separating `FoldingFeature`s."*
 - **iOS**: *"Prepare this SwiftUI/UIKit app for iPhone Duo with `UIHingeInteraction`, `UIScene`, and hinge-safe `FoldPaneConfiner`."*
 - **React Native**: *"Replace `Dimensions.get('window')` with `useWindowDimensions()`, add native fold geometry bridges, and make `FlatList` adaptive across foldables."*
@@ -64,13 +64,19 @@ npx skills add ngoctienUIT/mobile-foldable-optimization --skill react-native-fol
 └── skills/
     ├── flutter-foldable-optimization/
     │   ├── SKILL.md
-    │   ├── scripts/audit_foldable.sh
+    │   ├── scripts/
+    │   │   ├── audit_foldable.sh
+    │   │   └── viewport_sheet.py
     │   ├── references/
     │   │   ├── android_platform_setup.md
     │   │   ├── foldable_core.dart
+    │   │   ├── foldable_layouts.dart
     │   │   ├── ios_fold_bridge.md
-    │   │   └── layout_migration_patterns.md
-    │   └── examples/foldable_widget_test_template.dart
+    │   │   ├── layout_migration_patterns.md
+    │   │   └── visual_matrix_testing.md
+    │   └── examples/
+    │       ├── foldable_widget_test_template.dart
+    │       └── viewport_matrix_main.dart
     ├── android-foldable-optimization/
     │   ├── SKILL.md
     │   ├── scripts/audit_android_foldable.sh

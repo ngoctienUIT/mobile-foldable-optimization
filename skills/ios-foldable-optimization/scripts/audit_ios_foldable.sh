@@ -27,7 +27,54 @@ print_hits() {
       echo "  [INFO] $label"
     fi
     echo "$hits" | head -n 15 | sed 's/^/    /'
+    local total
+    total=$(echo "$hits" | wc -l | tr -d ' ')
+    if [ "$total" -gt 15 ]; then echo "    ... and $((total - 15)) more"; fi
   fi
+}
+
+# Prints one plist array. iPhones (iPhone Duo included) read the base key and
+# only iPads read `~ipad`, so searching the whole file hides a locked iPhone.
+plist_array() {
+  awk -v key="<key>$2</key>" '
+    index($0, key) { on = 1; next }
+    on && /<\/array>|<array\/>/ { exit }
+    on { print }
+  ' "$1"
+}
+
+# check_orientations <label> <text holding the orientation names>
+check_orientations() {
+  local missing="" o
+  for o in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do
+    if ! echo "$2" | grep -qE "UIInterfaceOrientation${o}([^A-Za-z]|\$)"; then missing="$missing $o"; fi
+  done
+  if [ -n "$missing" ]; then
+    warn "$1 is missing:$missing"
+  else
+    echo "    [OK] $1 has all 4 orientations"
+  fi
+}
+
+# check_plist_orientations <plist> <pbxproj files>
+check_plist_orientations() {
+  local key="UISupportedInterfaceOrientations" base ipad generated
+  base=$(plist_array "$1" "$key")
+  ipad=$(plist_array "$1" "$key~ipad")
+  if [ -n "$base" ]; then
+    check_orientations "iPhone array $key in $1" "$base"
+  else
+    # Projects that generate their Info.plist keep the list in build settings.
+    generated=$(grep -hE "INFOPLIST_KEY_${key}(_iPhone)? =" $2 /dev/null 2>/dev/null | sort -u || true)
+    if [ -n "$generated" ]; then
+      while IFS= read -r line; do
+        check_orientations "iPhone build setting INFOPLIST_KEY_$key" "$line"
+      done <<< "$generated"
+    else
+      warn "No $key for iPhone in $1 or in the build settings"
+    fi
+  fi
+  if [ -n "$ipad" ]; then check_orientations "iPad array $key~ipad in $1" "$ipad"; fi
 }
 
 echo "============================================================"
@@ -51,20 +98,12 @@ if [ -n "$PLISTS" ]; then
   for plist in $PLISTS; do
     if grep -q "NSExtension" "$plist"; then continue; fi
     echo "  Checking $plist:"
-    if grep -q "UIInterfaceOrientationLandscapeLeft" "$plist" && grep -q "UIInterfaceOrientationLandscapeRight" "$plist"; then
-      echo "    [OK] Landscape orientations enabled"
-    else
-      warn "Missing LandscapeLeft/LandscapeRight in $plist"
-    fi
-    if grep -q "UIInterfaceOrientationPortraitUpsideDown" "$plist"; then
-      echo "    [OK] PortraitUpsideDown enabled (4-way unfolded iPhone Duo rotation)"
-    else
-      warn "Missing UIInterfaceOrientationPortraitUpsideDown in $plist"
-    fi
+    check_plist_orientations "$plist" "$PBXPROJS"
     if grep -A1 "UIRequiresFullScreen" "$plist" | grep -q "<true/>"; then
       warn "UIRequiresFullScreen is true in $plist (blocks Split View / Stage Manager)"
     fi
-    if grep -q "UIApplicationSceneManifest" "$plist"; then
+    if grep -q "UIApplicationSceneManifest" "$plist" ||
+      grep -q "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES" $PBXPROJS /dev/null 2>/dev/null; then
       echo "    [OK] UIApplicationSceneManifest present (UIScene lifecycle)"
     else
       warn "Missing UIApplicationSceneManifest in $plist (required on iOS 27+ SDK)"

@@ -42,6 +42,13 @@ class FoldableLayoutTestTemplate {
     }
 
     @Test
+    fun sideInsetsCountAgainstTwoColumns() {
+        val state = FoldableState(windowWidthDp = 830f, windowHeightDp = 390f)
+        assertTrue(state.isTwoColumn)
+        assertFalse(state.copy(leftInsetDp = 59f, rightInsetDp = 59f).isTwoColumn)
+    }
+
+    @Test
     fun navigationRailActivatesOnLandscapeAboveMinWidth() {
         assertFalse(FoldableBreakpoints.usesNavigationRailOf(412f, 915f))
         assertFalse(FoldableBreakpoints.usesNavigationRailOf(800f, 1280f))

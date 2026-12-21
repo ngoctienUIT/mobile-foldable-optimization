@@ -48,26 +48,42 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 ```swift
 GeometryReader { proxy in
+    let isLTR = layoutDirection == .leftToRight
+    let insets = proxy.safeAreaInsets
     let railEdge = FoldableBreakpoints.navigationRailEdge(
         for: proxy.size,
-        leftInset: proxy.safeAreaInsets.leading,
-        rightInset: proxy.safeAreaInsets.trailing,
+        leftInset: isLTR ? insets.leading : insets.trailing, // rail edges are physical
+        rightInset: isLTR ? insets.trailing : insets.leading,
         preferredEdge: foldGeometry.verticalBarEdge(for: layoutDirection),
         hasFold: foldGeometry.hasFold,
         cameraEdge: foldGeometry.cameraEdge
     )
-    if let railEdge {
-        HStack(spacing: 0) {
-            if railEdge == .left { AdaptiveRailView(selection: $selection) }
-            MainContent(selection: $selection)
-            if railEdge == .right { AdaptiveRailView(selection: $selection) }
+    let railIsLeading = (railEdge == .left) == isLTR
+    let sideInset = railIsLeading ? insets.leading : insets.trailing
+
+    // One `MainContent` for both states. An `if` with the content in each branch
+    // gives it two identities, and every rotation resets navigation and scroll.
+    MainContent(selection: $selection)
+        .safeAreaPadding(
+            railIsLeading ? .leading : .trailing,
+            railEdge == nil ? 0 : max(0, railWidth - sideInset)
+        )
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if railEdge == nil { BottomTabBar(selection: $selection) }
         }
-    } else {
-        TabView(selection: $selection) { /* tabs */ }
-    }
+        .overlay(alignment: railIsLeading ? .bottomLeading : .bottomTrailing) {
+            if railEdge != nil {
+                AdaptiveRailView(selection: $selection)
+                    .frame(width: max(railWidth, sideInset))
+                    .ignoresSafeArea(edges: .horizontal)
+            }
+        }
 }
 ```
 
+- The rail is reported as safe area, not as a narrower frame, so backgrounds with `.ignoresSafeArea()` still run under it.
+- Put the rail items in a `ScrollView`: five tabs do not fit a 390pt-high landscape phone at large Dynamic Type sizes.
+- With a system `TabView`, keep it mounted in both states and hide its bar (`.toolbar(.hidden, for: .tabBar)`) while the rail shows.
 - **UIKit**: Prefer `UISplitViewController(style: .doubleColumn)` for master/detail or toggle a side rail container using `FoldableBreakpoints.navigationRailEdge(...)`.
 
 ---
@@ -125,22 +141,27 @@ GeometryReader { proxy in
     let horizontalHinge = foldGeometry.separatingHorizontalFeature(in: proxy.size)
     let verticalHinge = foldGeometry.separatingVerticalFeature(in: proxy.size)
     let sidePane = FoldableBreakpoints.isSidePane(proxy.size) && horizontalHinge == nil
+    let controlsWidth = sidePane ? (verticalHinge?.rect.minX ?? proxy.size.width * 0.44) : proxy.size.width
+    let canvasX = sidePane ? (verticalHinge?.rect.maxX ?? controlsWidth) : 0
 
     ZStack(alignment: .topLeading) {
         VideoCanvas()
             .frame(
-                width: sidePane ? proxy.size.width * 0.56 : proxy.size.width,
+                width: proxy.size.width - canvasX,
                 height: horizontalHinge?.rect.minY ?? proxy.size.height
             )
-            .offset(x: sidePane ? proxy.size.width * 0.44 : 0)
+            .offset(x: canvasX)
 
         ControlsPane()
             .frame(
-                width: verticalHinge?.rect.minX ?? (sidePane ? proxy.size.width * 0.44 : proxy.size.width),
+                width: controlsWidth,
                 height: horizontalHinge.map { max(0, proxy.size.height - $0.rect.maxY) }
             )
             .offset(y: horizontalHinge?.rect.maxY ?? 0)
     }
+    // Hinge rects and `offset(x:)` are physical, `.topLeading` is not. Set
+    // `layoutDirection` back to the real value inside the panes for RTL apps.
+    .environment(\.layoutDirection, .leftToRight)
     .animation(reduceMotion ? nil : .easeOut(duration: FoldableMotion.layoutDuration), value: proxy.size)
 }
 ```
@@ -169,5 +190,6 @@ Pass `targetPx` as `kCGImageSourceThumbnailMaxPixelSize` when downsampling image
 ## 7. Sheets, Popovers & Tabletop Modals
 
 - **Sheets & modals**: cap content width (`FoldableBreakpoints.maxDialogWidth = 440`, `maxBottomSheetWidth = 480`), wrap bodies in `ScrollView`, and avoid `.presentationDetents` that clip short landscape viewports (`678×466`).
+- **Rotating while open**: check each sheet by presenting it in portrait and then rotating and folding. Layout chosen from the size at presentation time is stale afterwards; read `GeometryReader` inside the sheet.
 - **Popovers**: always attach `sourceView`/`sourceRect` (UIKit) or `.popover(isPresented:)` (SwiftUI) and avoid overlapping a separating vertical hinge.
 - **Tabletop modals**: when `foldGeometry.separatingHorizontalFeature(in: proxy.size)` is non-nil, place the hero visual above `hinge.rect.minY` and dismiss/action controls below `hinge.rect.maxY`.

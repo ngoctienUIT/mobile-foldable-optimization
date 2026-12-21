@@ -38,23 +38,24 @@ export default function App() {
 ```tsx
 export function AdaptiveAppShell({ children, tabBar, rail }: Props) {
   const { navigationRailEdge } = useFoldable();
-  if (!navigationRailEdge) {
-    return (
-      <View style={{ flex: 1 }}>
-        <View style={{ flex: 1 }}>{children}</View>
-        <FoldPaneConfiner>{tabBar}</FoldPaneConfiner>
-      </View>
-    );
-  }
+  // One tree for both states. Returning two different trees remounts `children`,
+  // and the whole navigator loses its state on every rotation.
   return (
-    <View style={{ flex: 1, flexDirection: 'row' }}>
-      {navigationRailEdge === 'left' && rail}
-      <View style={{ flex: 1 }}>{children}</View>
-      {navigationRailEdge === 'right' && rail}
+    <View style={{ flex: 1, flexDirection: navigationRailEdge ? physicalRow() : 'column' }}>
+      {navigationRailEdge === 'left' && <View key="rail">{rail}</View>}
+      <View key="content" style={{ flex: 1 }}>{children}</View>
+      {navigationRailEdge === 'right' && <View key="rail">{rail}</View>}
+      {!navigationRailEdge && <FoldPaneConfiner key="bar">{tabBar}</FoldPaneConfiner>}
     </View>
   );
 }
+
+// `row` mirrors in RTL, but rail edges and hinge bounds are physical.
+const physicalRow = () => (I18nManager.isRTL ? 'row-reverse' : 'row');
 ```
+
+- Wrap the rail items in a `<ScrollView>`: five tabs do not fit a 390-high landscape phone at large font scales.
+- With `right: 85` insets the rail sits **inside** the status strip; do not add its width on top of the inset.
 
 ---
 
@@ -113,27 +114,26 @@ Keep canvas and controls inside one parent `<View>` so video players, maps, and 
 
 ```tsx
 export function PlayerScreen() {
-  const { windowWidth, windowHeight, isSidePane, separatingHorizontalFeature, separatingVerticalFeature } = useFoldable();
+  const { isSidePane, separatingHorizontalFeature, separatingVerticalFeature } = useFoldable();
   const isTabletop = separatingHorizontalFeature !== null;
   const sidePane = isSidePane && !isTabletop;
+  const hinge = sidePane ? separatingVerticalFeature : null;
 
   return (
-    <View style={{ flex: 1, flexDirection: isTabletop ? 'column' : sidePane ? 'row' : 'column' }}>
+    <View style={{ flex: 1, flexDirection: sidePane ? physicalRow() : 'column' }}>
       <View
         style={
           isTabletop
             ? { height: separatingHorizontalFeature.bounds.y }
-            : sidePane
-              ? { flex: 1.3 }
-              : { flex: 1 }
+            : hinge
+              ? { width: hinge.bounds.x } // a flex ratio would put the gap beside the hinge
+              : { flex: sidePane ? 1.3 : 1 }
         }
       >
         <VideoCanvas />
       </View>
       {isTabletop && <View style={{ height: separatingHorizontalFeature.bounds.height }} />}
-      {sidePane && separatingVerticalFeature && (
-        <View style={{ width: separatingVerticalFeature.bounds.width }} />
-      )}
+      {hinge && <View style={{ width: hinge.bounds.width }} />}
       <View style={isTabletop || sidePane ? { flex: 1 } : { width: '100%' }}>
         <PlaybackControls />
       </View>
@@ -141,6 +141,8 @@ export function PlayerScreen() {
   );
 }
 ```
+
+`bounds` are window coordinates. Subtract the origin of the container when the screen does not start at `(0, 0)`, for example beside a rail.
 
 ---
 
@@ -158,6 +160,8 @@ Use `contentScale` (clamped reference width `300..420 / 393`) instead of raw `wi
 
 ## 7. `<Modal>`, BottomSheets & Tabletop Adaptation
 
+- **Pass `supportedOrientations` to every `<Modal>`**: `['portrait', 'portrait-upside-down', 'landscape']`. Without it iOS presents the modal portrait-only on every iPhone, iPhone Duo included, so opening it in landscape turns the screen and rotating does nothing.
+- A `<Modal>` is a new native root: re-apply `useSafeAreaInsets()` left/right padding inside it, or a sheet runs under the `85pt` side status strip.
 - Wrap modal card bodies in `<ScrollView>` and cap width at `FoldableBreakpoints.maxDialogWidth` (`440`) or `maxBottomSheetWidth` (`480`).
 - On tabletop posture (`separatingHorizontalFeature !== null`), render primary media above `bounds.y` and dismiss/action buttons below `bounds.y + bounds.height`.
 - Always check `FoldableMotion.useReducedMotion()` before running `LayoutAnimation`, `Animated.timing`, or Reanimated `withTiming`.
