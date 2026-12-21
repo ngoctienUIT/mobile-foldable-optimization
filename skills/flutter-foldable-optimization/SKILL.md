@@ -149,13 +149,4 @@ A green analyzer is not evidence that a layout is right. Do both of these:
 
 ## Installing in Another Project
 
-- **Project-scoped** (recommended for team sharing):
-  ```bash
-  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization
-  ```
-- **Global**:
-  ```bash
-  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill flutter-foldable-optimization -g
-  ```
-
-Or copy the skill folder to `<other_project>/.agents/skills/`, `<other_project>/.claude/skills/`, or your agent's global skills folder.
+This skill is self-contained: copy the `flutter-foldable-optimization` folder into your project's `.agents/skills/` or `.claude/skills/` directory (project-scoped, recommended for team sharing), or into your agent's global skills directory. For alternative installation methods, refer to the repository's README.

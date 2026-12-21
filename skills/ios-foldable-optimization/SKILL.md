@@ -130,11 +130,4 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 ## Installing in Another Project
 
-- **Project-scoped** (recommended for team sharing):
-  ```bash
-  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill ios-foldable-optimization
-  ```
-- **Global**:
-  ```bash
-  npx skills add https://github.com/ngoctienuit/mobile-foldable-optimization --skill ios-foldable-optimization -g
-  ```
+This skill is self-contained: copy the `ios-foldable-optimization` folder into your project's `.agents/skills/` or `.claude/skills/` directory (project-scoped, recommended for team sharing), or into your agent's global skills directory. For alternative installation methods, refer to the repository's README.
