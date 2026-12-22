@@ -68,7 +68,7 @@ Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill 
    ```
 
 ### Phase 4 — Refactor Navigation, Views & Overlays
-Apply the 7 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
+Apply the 8 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
 1. Replace `UIScreen.main.bounds`, `UIDevice.current.orientation`, and `userInterfaceIdiom == .pad` layout branches with `GeometryReader` / `FoldableBreakpoints`.
 2. Upgrade `TabView` / `UITabBarController` to handle iPhone Duo `85pt` side status-strip vertical rails (clear of corner camera occlusions) and slab landscape camera-free rails.
 3. Wrap single-pane, settings, and auth views in `FoldPaneConfiner` + `ResponsiveContentBody` (`440–720pt`).
@@ -86,6 +86,12 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 ---
 
+### Reviewing Work That Is Already Done
+
+Screens that look right at rest hide the remaining defects, which are nearly all about **change while something is open**. Format both trees with the same formatter before diffing, so only real changes remain. Run the audit on the branch and on its base commit. Then rotate and fold with each sheet, menu, map, video and text field open. Confirm a suspected platform bug with a small probe before fixing it.
+
+---
+
 ## Golden Architectural Rules
 
 ### MUST DO
@@ -99,6 +105,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Respect `accessibilityReduceMotion` / `UIAccessibility.isReduceMotionEnabled`**.
 - **Keep one view identity across postures.** `if wide { Rail { Content() } } else { Tabs { Content() } }` gives `Content` two identities, and every rotation resets navigation and scroll. Swap only the chrome around it.
 - **Treat edges as physical.** Hinge rects, rail edges and side strips do not mirror in RTL, but `.leading`/`.trailing`, `safeAreaInsets.leading` and `leadingAnchor` do. Convert with `layoutDirection`, or use `leftAnchor`/`rightAnchor`.
+- **Recompute after a resize** whatever was measured before it: map region, overlay markers, anchors, stored heights.
+- **Prefer an even number of grid columns** on the inner display, so no column sits on the fold.
 - **Fill the iPhone orientation array**, not only `UISupportedInterfaceOrientations~ipad`.
 
 ### MUST NOT DO

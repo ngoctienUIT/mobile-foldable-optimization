@@ -201,6 +201,8 @@ fi
 echo ""
 echo "[7/10] Sheets, Popovers & Modals"
 if [ -n "$SWIFT_FILES" ]; then
+  MEDIUM=$(search_swift "presentationDetents\(\[ *\.medium *\]\)|detents = \[ *\.medium\(\) *\]" || true)
+  print_hits "Sheets with only a medium detent (it is inactive in landscape on phones; check the full-height layout):" "$MEDIUM" 0
   MODALS=$(search_swift "\.(sheet|popover|fullScreenCover)\(|UIPopoverPresentationController" | wc -l | tr -d ' ')
   echo "  [INFO] Sheet/popover/modal sites to review for maxWidth (440/480pt) & tabletop layout: ${MODALS:-0}"
 fi

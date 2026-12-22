@@ -1111,7 +1111,8 @@ class _FoldPaneConfinerState extends State<FoldPaneConfiner>
       final double leftWidth = math.max(0, feature.bounds.left);
       final double rightUsable = math.max(0, rightWidth - padding.right);
       final double leftUsable = math.max(0, leftWidth - padding.left);
-      final bool useRightPane = rightUsable >= leftUsable;
+      // An even split goes left, where Flutter opens dialogs and sheets in LTR.
+      final bool useRightPane = rightUsable > leftUsable;
       final double paneWidth = useRightPane ? rightWidth : leftWidth;
       final double usablePaneWidth = useRightPane ? rightUsable : leftUsable;
       if (usablePaneWidth >= FoldableBreakpoints.minPaneWidth) {
@@ -1373,6 +1374,33 @@ class FoldableOverlay extends StatelessWidget {
 }
 
 /// Moves side insets out of `MediaQuery.padding` into real layout space.
+/// Side insets for a width-capped bottom sheet that cannot use `useSafeArea`
+/// (a `DraggableScrollableSheet` would shrink by the top inset). The centred
+/// sheet already clears part of the inset; this adds only the rest.
+class SheetSideInsets extends StatelessWidget {
+  const SheetSideInsets({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double window = MediaQuery.sizeOf(context).width;
+    final EdgeInsets insets = MediaQuery.paddingOf(context);
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double margin = (window - constraints.maxWidth) / 2;
+        return Padding(
+          padding: EdgeInsets.only(
+            left: math.max(0, insets.left - margin),
+            right: math.max(0, insets.right - margin),
+          ),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
 class _SideInsets extends StatelessWidget {
   const _SideInsets({required this.child});
 

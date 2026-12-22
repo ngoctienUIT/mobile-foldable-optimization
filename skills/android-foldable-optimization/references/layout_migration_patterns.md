@@ -61,6 +61,7 @@ NavigationSuiteScaffold(
 ```
 
 - **Views/XML**: Keep both `BottomNavigationView` (compact/portrait) and `NavigationRailView` (landscape/expanded), toggling visibility using `FoldableBreakpoints.usesNavigationRailOf(widthDp, heightDp)` without recreating fragments.
+- **Half-opened and rotated** (`883×852`, horizontal crease): a vertically centred rail crosses the hinge. Start a custom rail at `LocalFoldableState.current.separatingHorizontalBoundsDp?.bottom`, and look at `NavigationSuiteScaffold` in this posture before shipping it.
 
 ---
 
@@ -184,3 +185,38 @@ AsyncImage(
 - **Dialogs & `ModalBottomSheet`**: cap width (`440.dp` / `480.dp`), wrap body in `verticalScroll`, apply `imePadding()`.
 - **`PopupWindow` / `DropdownMenu`**: compute anchor side against `separatingVerticalBoundsDp`, clamp horizontal bounds clear of safe-area insets and the hinge, and flip vertically when `ime` reduces bottom space.
 - **Tabletop modals**: when `separatingHorizontalBoundsDp != null`, place the primary visual above `hinge.top` and dismiss/action buttons below the crease.
+
+### Short windows: sheets open half hidden
+
+On a landscape phone (`640 × 360`) a sheet taller than half the window opens partially expanded, and its last rows and buttons are below the edge.
+
+```kotlin
+val shortWindow = LocalFoldableState.current.heightClass == WindowHeightClass.COMPACT
+ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = shortWindow),
+    sheetMaxWidth = FoldableBreakpoints.MAX_BOTTOM_SHEET_WIDTH.dp,
+) {
+    Column(Modifier.verticalScroll(rememberScrollState()).imePadding()) { /* rows */ }
+}
+```
+
+- **Views**: for `BottomSheetDialog`, set `behavior.skipCollapsed = true` and `behavior.state = BottomSheetBehavior.STATE_EXPANDED`.
+- **Keep Close visible.** In compact height, pin the close button of a full-screen overlay to a top corner, outside the scrolling content.
+- **A dialog or popup is its own window.** `boundsInWindow()` inside it does not use the same origin as `FoldingFeature.bounds`, which are in the activity's window. Convert through screen coordinates before comparing.
+- **Snackbars** are centred in the window, on a vertical hinge. Put the `SnackbarHost` inside the same `FoldPaneConfiner` as the page.
+
+---
+
+## 8. State and Measurements Across a Resize
+
+With `configChanges` declared the activity survives, so nothing resets by itself, and anything measured earlier stays stale:
+
+| Code | After rotating or folding | Fix |
+|---|---|---|
+| `if (wide) Row { Map() } else Column { Map() }` | `Map()` is disposed and created again | `val map = remember { movableContentOf { Map() } }`, called in both branches |
+| `if (fits) content() else Box(Modifier.verticalScroll(s)) { content() }` | Same: focus, playback and input are lost | Always keep the scroll container |
+| `val h = remember { windowHeight * 0.9f }` | Keeps the old height | `remember(windowHeight) { ... }`, or compute it without `remember` |
+| Menu or spotlight anchor measured before opening | Points to where the item was | Measure again on size change, and clamp on both axes |
+| Map camera, markers drawn over a map | Off centre, or beside their coordinates | Refit unless the user moved the map; project markers again once the map view has its new size |
+| Bubble at `windowWidth * 0.7f` in a capped list | Wider than its list | Use a fraction of the parent (`BoxWithConstraints`, `fillMaxWidth(0.7f)`) |

@@ -133,12 +133,13 @@ final class FoldGeometryChannel {
         detach()
     }
 
-    private func attachIfNeeded() {
+    private func attachIfNeeded(retry: Bool = true) {
         guard let view = Self.flutterView() else {
             registerSceneObserversIfNeeded()
+            guard retry else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.eventSink != nil, self.observerView == nil else { return }
-                self.attachIfNeeded()
+                self.attachIfNeeded(retry: false)
             }
             return
         }

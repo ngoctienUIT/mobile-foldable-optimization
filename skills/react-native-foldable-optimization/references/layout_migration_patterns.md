@@ -55,6 +55,7 @@ const physicalRow = () => (I18nManager.isRTL ? 'row-reverse' : 'row');
 ```
 
 - Wrap the rail items in a `<ScrollView>`: five tabs do not fit a 390-high landscape phone at large font scales.
+- A half-opened Fold that is rotated has a horizontal crease through the middle of the rail. Start the rail below it: `marginTop: separatingHorizontalFeature ? separatingHorizontalFeature.bounds.y + separatingHorizontalFeature.bounds.height : 0`.
 - With `right: 85` insets the rail sits **inside** the status strip; do not add its width on top of the inset.
 
 ---
@@ -165,3 +166,19 @@ Use `contentScale` (clamped reference width `300..420 / 393`) instead of raw `wi
 - Wrap modal card bodies in `<ScrollView>` and cap width at `FoldableBreakpoints.maxDialogWidth` (`440`) or `maxBottomSheetWidth` (`480`).
 - On tabletop posture (`separatingHorizontalFeature !== null`), render primary media above `bounds.y` and dismiss/action buttons below `bounds.y + bounds.height`.
 - Always check `FoldableMotion.useReducedMotion()` before running `LayoutAnimation`, `Animated.timing`, or Reanimated `withTiming`.
+- **Toasts and loading overlays** are centred in the window, on a vertical hinge. Render their host inside `FoldPaneConfiner`.
+- **Keep Close visible.** In compact height, pin the close button of a full-screen overlay to a top corner, outside the `ScrollView`.
+- **Give bottom sheets percentage snap points**, or recompute them from `useWindowDimensions()`. Points in pixels taken at open time leave a sheet taller than the window after rotating.
+
+---
+
+## 8. State and Measurements Across a Resize
+
+| Code | After rotating or folding | Fix |
+|---|---|---|
+| `wide ? <Row><Map /></Row> : <Column><Map /></Column>` | `<Map />` unmounts and loads again | One parent `<View>` whose `flexDirection` changes |
+| `fits ? content : <ScrollView>{content}</ScrollView>` | Same, and a text field loses focus | Always render the `ScrollView`, with `scrollEnabled={!fits}` |
+| `useState(windowHeight * 0.9)`, `useRef(width)` | Keeps the old size | Compute it during render |
+| `measureInWindow` before opening a menu | Points to where the item was | Measure again when the window size changes, and clamp on both axes |
+| Map region, markers drawn over the map | Off centre, or beside their coordinates | Refit unless the user moved the map; project again after `onLayout` |
+| `FlatList` with a new `key` for `numColumns` | Scrolls back to the top | Remember the first visible item and scroll to it after the change |

@@ -80,4 +80,21 @@ Test across **API 36 and API 37** using Android Studio emulators:
 Posture controls:
 - **Android Studio UI**: **Extended Controls (`...`) → Virtual Sensors → Hinge Angle** or the emulator toolbar posture selector (`Folded`, `Half-opened`, `Flat`).
 
+From the command line (checked on an Android 17 `Pixel 10 Pro Fold` image):
+
+```bash
+emulator -avd <name> -read-only -no-snapshot &          # leaves the AVD's own data untouched
+adb shell cmd device_state print-states                 # ids differ per device
+adb shell cmd device_state state 1                      # here 0 closed, 1 half-opened, 2 opened; `state reset` ends it
+adb shell cmd window user-rotation lock 1               # 0 portrait, 1 landscape; `free` ends it
+adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard   # closing locks the screen
+adb shell dumpsys SurfaceFlinger --display-id           # inner and cover display ids
+adb exec-out screencap -p -d <display id> > shot.png    # without -d a warning is mixed into the PNG
+```
+
+- `settings put system user_rotation` and `adb emu fold` / `unfold` had no visible effect on that image.
+- Run this order with a page, then again with a sheet open: opened, half-opened, half-opened and rotated, closed, reopened. The last picture must match the first.
+- For a moment after closing, the window still reports the inner fold with the cover's size. Judge the settled layout, not the first frame.
+- **"App isn't responding" right after installing** is usually `dex2oat` using the whole emulator. Read `adb shell dumpsys dropbox --print data_app_anr`: total CPU near 100% and a main thread in state `R` mean overload, not a hang. Wait until `/proc/loadavg` drops below 3 and repeat.
+
 Target **Google Play Adaptive App Quality Tier 2**: no letterboxing, no compat mode, full state preservation across fold/unfold/resize, and keyboard/stylus/mouse support.

@@ -67,7 +67,7 @@ Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill 
 3. **Verify**: `./gradlew :app:compileDebugKotlin`.
 
 ### Phase 4 — Refactor Navigation, Screens & Overlays
-Apply the 7 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
+Apply the 8 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
 1. Replace `resources.displayMetrics`, `defaultDisplay`, `Configuration.orientation`, `Build.MODEL` checks, and hardcoded phone ratios with `LocalFoldableState.current`, `BoxWithConstraints`, and `FoldableBreakpoints`.
 2. Upgrade bottom navigation to `NavigationSuiteScaffold` or adaptive `NavigationRail` / `NavigationRailView`.
 3. Wrap single-pane, settings, and auth screens in `FoldPaneConfiner` + `ResponsiveContentBody` (`440–720.dp`).
@@ -90,6 +90,12 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 ---
 
+### Reviewing Work That Is Already Done
+
+Screens that look right at rest hide the remaining defects, which are nearly all about **change while something is open**. Format both trees with the same formatter before diffing, so only real changes remain. Run the audit on the branch and on its base commit. Then rotate and fold with each sheet, menu, map, video and text field open. Confirm a suspected platform bug with a small probe before fixing it.
+
+---
+
 ## Golden Architectural Rules
 
 ### MUST DO
@@ -104,6 +110,10 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Quantize image decode extents** (`FoldableMotion.quantizedCacheExtent`) during continuous window resizing.
 - **Treat edges as physical.** `FoldingFeature.bounds` and side cutouts do not mirror in RTL. Use `Modifier.absolutePadding`, `absoluteOffset` and `Gravity.LEFT/RIGHT` for them, not `start`/`end`.
 - **Subtract side insets** (`systemBars` ∪ `displayCutout`) before choosing columns or a pane: a cutout or a side navigation bar takes real width in landscape.
+
+- **Open sheets fully expanded in compact height** (`skipPartiallyExpanded`), with a scrollable body.
+- **Recompute after a resize** whatever was measured before it: map camera, overlay markers, anchors, remembered heights.
+- **Take rotation from the window, not the display.** Landscape foldables (Pixel Fold) are landscape at `ROTATION_0`, and the camera sensor may not match; size the preview to its own box.
 
 ### MUST NOT DO
 - **Never lock `android:screenOrientation="portrait"` or `requestedOrientation`** on displays with `smallestWidth >= 600.dp`.
@@ -123,6 +133,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 | Slab phone | `412 × 915` | none |
 | Galaxy Z Flip (tabletop) | `412 × 915` | horizontal `FOLD`, `HALF_OPENED`, `y ≈ 457` |
 | Galaxy Z Fold (book half-opened) | `740 × 840` | vertical `FOLD`, `HALF_OPENED`, `x ≈ 370` |
+| Landscape foldable (Pixel Fold, Galaxy Z Fold8), half-opened | `880 × 660` | vertical `FOLD`, `HALF_OPENED`, `x ≈ 440` |
+| Tri-fold (Galaxy Z TriFold), open | `1080 × 792` | none: tri-folds do not support tabletop or `HALF_OPENED` ([guide](https://developer.android.com/develop/adaptive-apps/guides/foldables/trifolds-and-landscape-foldables)) |
 | Surface Duo (flat spanned) | `700 × 840` | vertical `HINGE`, `FLAT`, `bounds.width = 20` (`isSeparating == true`) |
 | Compact Android landscape | `640 × 360` | none (`NavigationRail` on trailing edge) |
 | Tablet portrait | `800 × 1280` | none (1-column rule applies) |

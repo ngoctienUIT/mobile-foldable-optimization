@@ -64,7 +64,7 @@ Paths below use `.agents/skills/`; use `.claude/skills/` or wherever this skill 
 3. **Verify**: `npx tsc --noEmit`.
 
 ### Phase 4 — Refactor Navigation, Screens & Overlays
-Apply the 7 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
+Apply the 8 recipes in [references/layout_migration_patterns.md](./references/layout_migration_patterns.md):
 1. Replace module-level `Dimensions.get('window'|'screen')`, `react-native-size-matters`, `wp()`/`hp()`, `Platform.isPad`, and hardcoded `/ 375` ratios with `useWindowDimensions()` and `useFoldable()`.
 2. Upgrade React Navigation / Expo Router tab bars to switch cleanly into a vertical rail on Duo status strips and landscape screens (`>= 480`).
 3. Wrap single-pane, settings, and auth screens in `<FoldPaneConfiner>` + `<ResponsiveContentBody>` (`440–720`).
@@ -83,6 +83,12 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 
 ---
 
+### Reviewing Work That Is Already Done
+
+Screens that look right at rest hide the remaining defects, which are nearly all about **change while something is open**. Format both trees with the same formatter before diffing, so only real changes remain. Run the audit on the branch and on its base commit. Then rotate and fold with each sheet, menu, map, video and text field open. Confirm a suspected platform bug with a small probe before fixing it.
+
+---
+
 ## Golden Architectural Rules
 
 ### MUST DO
@@ -97,6 +103,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 - **Return one tree for every posture.** Two `return` branches with `children` in different places remount the whole navigator on rotation. Keep one parent `<View>` and give content, rail and bar stable `key`s.
 - **Pass `supportedOrientations` to every `<Modal>`**; iOS otherwise presents it portrait-only on iPhones.
 - **Treat edges as physical.** Hinge bounds and rail edges do not mirror in RTL, but `flexDirection: 'row'` and `left`/`right` styles do (`I18nManager.doLeftAndRightSwapInRTL`).
+
+- **Recompute after a resize** whatever was measured before it: map region, overlay markers, anchors, snap points.
 
 ### MUST NOT DO
 - **Never stream continuous `hinge.angle` over the JS bridge** (causes 60Hz bridge saturation & re-renders).
@@ -116,6 +124,8 @@ Apply the 7 recipes in [references/layout_migration_patterns.md](./references/la
 | Slab iPhone / Android | `393 × 852` / `412 × 915` | `top: 59, bottom: 34` / none |
 | Galaxy Z Flip (tabletop) | `412 × 915` | horizontal `fold`, `postureHalfOpened`, `y ≈ 457` |
 | Galaxy Z Fold (book) | `740 × 840` | vertical `fold`, `postureHalfOpened`, `x ≈ 370` |
+| Landscape foldable (Pixel Fold, Galaxy Z Fold8), half-opened | `880 × 660` | vertical `fold`, `postureHalfOpened`, `x ≈ 440` |
+| Tri-fold (Galaxy Z TriFold), open | `1080 × 792` | none: tri-folds do not report `HALF_OPENED` |
 | Surface Duo (flat spanned) | `700 × 840` | vertical `hinge`, `postureFlat`, `width: 20` |
 | iPhone Duo outer portrait | `466 × 678` | `right: 85` (rail `bottomCenter`) |
 | iPhone Duo outer landscape | `678 × 466` | `right: 85, bottom: 21` (rail + corner camera) |

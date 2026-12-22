@@ -93,6 +93,19 @@ const List<FoldableTestViewport> kFoldableTestViewports =
         ],
       ),
       FoldableTestViewport(
+        name: 'Landscape foldable half-opened',
+        size: Size(880, 660),
+        displayFeatures: <DisplayFeature>[
+          DisplayFeature(
+            bounds: Rect.fromLTWH(440, 0, 0, 660),
+            type: DisplayFeatureType.fold,
+            state: DisplayFeatureState.postureHalfOpened,
+          ),
+        ],
+      ),
+      FoldableTestViewport(name: 'Tri-fold open', size: Size(1080, 792)),
+      FoldableTestViewport(name: 'Small split-screen', size: Size(412, 400)),
+      FoldableTestViewport(
         name: 'Surface Duo flat separating hinge',
         size: Size(700, 840),
         displayFeatures: <DisplayFeature>[
@@ -405,6 +418,59 @@ void main() {
     }
   });
 
+  testWidgets('page and dialogs use the same half on an even split', (
+    WidgetTester tester,
+  ) async {
+    const Key page = Key('page');
+    const Key dialog = Key('dialog');
+    _setViewport(tester, _viewport('Android book half-opened'));
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _testApp(
+        const Stack(
+          children: <Widget>[
+            FoldablePage(child: SizedBox.expand(key: page)),
+            DisplayFeatureSubScreen(child: SizedBox.expand(key: dialog)),
+          ],
+        ),
+      ),
+    );
+    expect(
+      tester.getRect(find.byKey(page)),
+      tester.getRect(find.byKey(dialog)),
+    );
+  });
+
+  testWidgets('SheetSideInsets adds only what the sheet margin leaves', (
+    WidgetTester tester,
+  ) async {
+    const Key body = Key('sheet_body');
+    Future<double> bodyWidth(FoldableTestViewport viewport) async {
+      _setViewport(tester, viewport);
+      await tester.pumpWidget(
+        _testApp(
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: FoldableBreakpoints.maxBottomSheetWidth,
+              ),
+              child: const SheetSideInsets(child: SizedBox.expand(key: body)),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byKey(body)).width;
+    }
+
+    addTearDown(tester.view.reset);
+    expect(await bodyWidth(_viewport('Slab iPhone')), 393);
+    expect(
+      await bodyWidth(_viewport('Slab iPhone landscape symmetric cutout')),
+      480,
+    );
+    expect(await bodyWidth(_viewport('iPhone Duo outer portrait')), 466 - 85);
+  });
+
   testWidgets('flat fold crease stays full-width', (WidgetTester tester) async {
     const Key childKey = Key('flat_fold_child');
     tester.view.devicePixelRatio = 1.0;
@@ -433,7 +499,7 @@ void main() {
     (WidgetTester tester) async {
       const Key childKey = Key('book_child');
       const DisplayFeature mainFold = DisplayFeature(
-        bounds: Rect.fromLTWH(345, 0, 0, 829),
+        bounds: Rect.fromLTWH(340, 0, 0, 829),
         type: DisplayFeatureType.fold,
         state: DisplayFeatureState.postureHalfOpened,
       );
@@ -467,10 +533,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final Rect rect = tester.getRect(find.byKey(childKey));
-      expect(rect.left, greaterThanOrEqualTo(345));
-      expect(rect.width, 345);
+      expect(rect.left, 340);
+      expect(rect.width, 350);
       expect(childFeatures, hasLength(1));
-      expect(childFeatures.single.bounds, const Rect.fromLTWH(305, 0, 40, 40));
+      expect(childFeatures.single.bounds, const Rect.fromLTWH(310, 0, 40, 40));
     },
   );
 
@@ -495,7 +561,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final Rect rect = tester.getRect(find.byKey(childKey));
-    expect(rect.left, 360);
+    expect(rect.left, 0);
     expect(rect.width, 340);
   });
 
@@ -894,13 +960,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(tester.getRect(find.byKey(childKey)).left, 360);
+      expect(tester.getRect(find.byKey(childKey)).left, 0);
       expect(seenInset, 0);
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pump();
       expect(seenInset, 300);
-      expect(tester.getRect(find.byKey(childKey)).left, 360);
+      expect(tester.getRect(find.byKey(childKey)).left, 0);
       expect(tester.getRect(find.byKey(childKey)).width, 340);
     },
   );

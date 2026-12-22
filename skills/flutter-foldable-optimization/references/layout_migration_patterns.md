@@ -52,6 +52,12 @@ Page<void> buildPage(GoRouterState state, Widget child, {bool spansHinge = false
 | Places its own columns on both sides of the hinge | `FoldablePage(spansHinge: true, child: page)` + section 4 |
 | Full-bleed camera, map, media, game canvas | No `FoldablePage`; confine only the controls with `FoldPaneConfiner` |
 
+**Check every branch of the page builder.** A route that returns `NoTransitionPage` when animations are off, or builds its own `MaterialPageRoute`, skips `FoldablePage`, so the page breaks only for people who use Reduce Motion. Turn the animation off inside the shared builder's transition instead.
+
+**Frame a `ShellRoute` or its pages, never both.** A nested `Navigator` clips to its own box. If the shell is inside `FoldablePage`, that box is already one pane wide, so the header colour of every page in it stops at the crease. Leave the shell unframed and let each nested page frame itself.
+
+**Give the `Scaffold` the page's real colour.** `FoldablePage` paints the strips with the first opaque page-high colour it finds. `Scaffold(body: ColoredBox(...))` shows the theme's default colour in the strips, beside a page of another colour.
+
 Wrapping only the `body` leaves the `AppBar` title across the crease. Do not nest a second `SafeArea` for the sides inside: `padding.left/right` is already zero there.
 
 ### Legacy screen helpers
@@ -74,6 +80,7 @@ If migrating a codebase with a legacy static `AppScreens` / `wp()` / `hp()` help
 | Slab iPhone portrait (`393×852`) | Horizontal `BottomNavigationBar` | `FoldPaneConfiner` -> `SafeArea(top: false, bottom: false)` -> `Alignment.bottomCenter` |
 | Slab iPhone landscape (`852×393`) | Vertical `NavigationRail` | Camera-free side (`cameraCutoutEdge` opposite), `Alignment.center` |
 | Compact Android landscape (`640×360`, `width >= 480`) | Vertical `NavigationRail` | Trailing edge (or camera-free side), `Alignment.center` |
+| Book-style foldable, half-opened and rotated (`883×852`, horizontal crease) | Vertical `NavigationRail` | Trailing edge, **lower half only**: starts at the crease |
 
 ```dart
 // ✅ AFTER: use granular sizeOf/paddingOf in shell, isolate MediaQuery.of(ctx).copyWith
@@ -267,6 +274,8 @@ final Widget animatedChrome = reduceMotion
 
 - **Keep the content as wide as the window** and report the rail through `padding` **and** `viewPadding`, as above. A narrower `Positioned` or `Row` child looks equivalent, but the nested `Navigator` clips to it, so page backdrops end in a hard edge beside the rail.
 - **Decide once, in the shell.** Tabs below it see a size without the rail, so asking `context.navigationRailEdge` again there gives another answer. Pass the result down (an `InheritedWidget`) when a tab needs it, for example to drop its bottom-bar clearance.
+- **A rail does not remove the home indicator.** A helper such as `bottomBarClearance(context)` that returns `0` in rail mode leaves the last list item under it. Return `MediaQuery.paddingOf(context).bottom`.
+- **Keep the rail below a horizontal crease.** A centred rail on a half-opened, rotated Fold crosses the hinge. Start it there: `Positioned(top: context.separatingHorizontalFeature?.bounds.bottom ?? 0, bottom: 0, ...)`, with `SafeArea(top: false)` in that case because the status bar is in the other half.
 - **Make the rail scrollable.** Five destinations with labels do not fit a 390dp-high landscape phone at text scale 1.3.
 - **Same branch widget in both states.** Only the chrome is swapped; `navigationShell` keeps its place in the tree, or every tab reloads on rotation.
 - Selected-item sizes that animate need a fixed outer box, or neighbours shift and a tight row overflows mid-animation.
@@ -373,9 +382,15 @@ SingleChildScrollView(
 ```
 
 - Give `TwoColumnBody` the **same widget instances** in both arrangements (local variables, as here). It keeps their State when they move. Building a second copy for the other arrangement loses scroll offsets, reloads data and replays count-up animations on each rotation.
+- **State dies at every place where the tree changes shape**, not only here. Search for these and give the moved child a `GlobalKey` held in a `State` (a key made in `build` is new each time):
+  - `twoColumns ? Row(...) : Column(...)`, and list items that become columns. A native map or video is torn down and reloaded each time.
+  - A wrapper that is there only sometimes: `if (fits) return child; return SingleChildScrollView(child: child);`. Always build the wrapper and let it do nothing. Otherwise a text field loses focus, a recording stops, and an awaited `showDialog` returns to a dead `context`, so its result is dropped.
+  - A sliver list drops keyed items beyond its cache area anyway. State that must survive belongs above the list.
 - Start it at the page's left edge and put padding inside the sections, or the gap misses the hinge.
 - `TwoColumnRow` pairs sibling cards, `HingeHeader` keeps a heading off the crease, `LeadingSplitScrollView` pins a hero beside a scrolling column, `CreaseSplit` splits at a horizontal crease.
 - Fall back to `single` while one column is empty or loading.
+- A **side panel over a canvas** needs a rule that includes the short windows, measured on the width left after side strips: the Duo cover on its side is `678dp` wide but only `593dp` usable, so `width >= 600` stacks the panel over the whole map. Use `isLandscape && (isSidePane || isCompactHeight)` and cap the panel at half the window.
+- A bubble or card that is a **fraction of the window** (`sizeOf(context).width * 0.7`) overflows inside a capped list or a pane. Use a fraction of `math.min(width, FoldableBreakpoints.maxListWidth)`, or a `LayoutBuilder`.
 
 ### Adaptive Metric / Card Grid
 
@@ -474,7 +489,7 @@ Keep a **single widget tree** (`LayoutBuilder` -> `Stack` -> `AnimatedPositioned
    - Controls pane clamped to `(baseWidth * 0.44).clamp(300, isExpanded ? 480 : 420)` on the left; visual pane fills the remaining right space.
 
 4. **Compact / portrait book posture** (`!useSidePane && hinge != null`):
-   - Visual pane renders full-bleed behind; controls confine to the larger usable side (`useRightPane = rightWidth >= leftWidth`) with scoped `MediaQuery` (`size`, stripped hinge-side `padding`/`viewPadding`, `remainingFeaturesFor`).
+   - Visual pane renders full-bleed behind; controls confine to the larger usable side (`useRightPane = rightWidth > leftWidth`) with scoped `MediaQuery` (`size`, stripped hinge-side `padding`/`viewPadding`, `remainingFeaturesFor`).
 
 5. **Compact flat**:
    - Visual pane full-bleed behind; controls full-width.
@@ -491,6 +506,15 @@ double tabletopBannerHeight(BuildContext context, {required double minHeight}) {
   return math.max(minHeight, hinge.bounds.top - topInset);
 }
 ```
+
+### After the canvas changes size
+
+A map, chart or canvas that was positioned for the old size is wrong after a rotation, with no error:
+
+- **Re-fit the camera** when the size changes, unless the user has moved it or selected something.
+- **Re-project overlay markers** (widgets placed from map coordinates). Resizing a native map may not send a camera event. Project on the next frame and again once the native view has settled (~400ms); listen to the canvas's own size, which also covers half-folding in an unchanged window.
+- **Targets captured at the start of an animation** (a coin flying to a jar) move as well: read the target each frame rather than once.
+- **Snap heights** (a panel resting at 40% or 80%) are stale after a rotation: move to the matching new level, or the panel covers the input row.
 
 ---
 
@@ -545,9 +569,12 @@ Image.asset(path, width: imageWidth, cacheWidth: cacheWidth, gaplessPlayback: tr
 ### Standard `showDialog` / `showModalBottomSheet`
 
 Flutter already wraps these routes in `DisplayFeatureSubScreen`, which handles the hinge but **not** side insets.
-- **Pass `useSafeArea: true` to `showModalBottomSheet`**, or its content runs under the `85dp` strip of the Duo cover. `useSafeArea` also lowers the maximum height by the top inset; where portrait phones must stay pixel-identical, wrap the builder's result in `SafeArea(top: false, bottom: false, child: ...)` instead.
-- **Never decide layout before opening** (`final wide = context.isTwoColumn; showModalBottomSheet(...)`): the sheet can be rotated or folded while open. Read sizes inside the builder.
-- `DisplayFeatureSubScreen` uses the start pane, while `FoldPaneConfiner` picks the larger one (the right one when equal). Pass `anchorPoint: const Offset(double.maxFinite, 0)` when a sheet should open over the page it belongs to.
+- **Pass both `isScrollControlled: true` and `useSafeArea: true` to `showModalBottomSheet`**, and make the body scroll. Without the first, Flutter caps the sheet at 9/16 of the height: 220dp on a landscape phone, where a three-row menu is cut off with no way to reach the rest. Without the second, its content runs under the `85dp` strip of the Duo cover and a tall sheet slides under the status bar.
+- **Never put `SafeArea(top: false, bottom: false)` inside a width-capped sheet.** The sheet is centred, so its margin already clears part of the side inset, and the `SafeArea` adds the whole inset again: a 480dp sheet on an `852dp` landscape phone loses 118dp for nothing. `useSafeArea: true` pads outside the cap.
+- **Exception: `DraggableScrollableSheet`** takes its height as a fraction of the space left, so `useSafeArea` makes it shorter on portrait phones too. Leave it off and wrap the content in `SheetSideInsets`.
+- **Never decide layout before opening** (`final wide = context.isTwoColumn; showModalBottomSheet(...)`): the sheet can be rotated or folded while open. The same goes for `constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9)`, which is computed once and keeps the portrait height after rotating. Keep only `maxWidth` in `constraints` and put the height in a `ConstrainedBox` inside the builder.
+- `DisplayFeatureSubScreen` uses the left pane in LTR. `FoldPaneConfiner` picks the larger one, and the left one when both are equal, so a page and its sheets open in the same half. On an uneven split, pass `anchorPoint: const Offset(double.maxFinite, 0)` when the page is in the right pane.
+- **A pinned button plus the keyboard** leaves a short sheet no room for the field being typed in. Put `TypingSpace` around the sheet's content and `HideWhileTyping` around the button: a sheet is not inside `FoldablePage`, so it has no `TypingSpace` of its own.
 - Set widths once in the theme (`BottomSheetThemeData.constraints`) rather than at each call.
 - Cap width (`FoldableBreakpoints.maxDialogWidth = 440` / `FoldableBreakpoints.maxBottomSheetWidth = 480`).
 - Tighten vertical `insetPadding` on short screens (`context.isCompactHeight ? 12 : 24`).
@@ -558,7 +585,33 @@ Flutter already wraps these routes in `DisplayFeatureSubScreen`, which handles t
 
 `showGeneralDialog` avoids the hinge (its route uses `DisplayFeatureSubScreen`) but runs under side strips: wrap its content in `FoldableOverlay` or `SafeArea`. `OverlayEntry` and `OverlayPortal` avoid **neither**.
 
-**An anchored `showGeneralDialog`** (long-press menu, spotlight) has a second trap: the anchor from `localToGlobal` is in window coordinates, but beside a hinge the dialog's own origin is its pane. Pass `anchorPoint: anchor.center` so it opens in the anchor's pane, and shift the anchor by that pane's origin (`hinge.bounds.right` for the right pane) before using it in `Positioned`.
+**Never use `showGeneralDialog` for a full-screen overlay** (celebration, photo viewer, onboarding scrim). The route confines it to one half and removes the hinge from `displayFeatures`, so `separatingHorizontalFeature` is always null inside: the crease code you wrote never runs, the scrim covers half the screen, and a layout sized from the window loses its Close button below the crease. Push a route that spans the window, and confine only the content:
+
+```dart
+Navigator.of(context, rootNavigator: true).push(
+  PageRouteBuilder<void>(
+    opaque: false,
+    transitionDuration: duration,
+    reverseTransitionDuration: duration,
+    pageBuilder: (_, _, _) => ColoredBox(
+      color: scrim, // both halves
+      child: DisplayFeatureSubScreen( // one half, beside or above the crease
+        child: SafeArea(child: content),
+      ),
+    ),
+    transitionsBuilder: (_, Animation<double> animation, _, Widget child) =>
+        FadeTransition(opacity: animation, child: child),
+  ),
+);
+```
+
+The new route no longer keeps content off a **horizontal** crease for you, as the dialog route did, and `FoldableOverlay` handles only vertical hinges and side strips. Check the card in tabletop posture after the change. To let the content use the taller half instead, read `separatingHorizontalFeature` yourself.
+
+**Keep Close visible in a short pane.** "Scrolls when it does not fit" is not enough for a celebration or an onboarding card: on a landscape phone, a flip cover or a tabletop half, a Close button under the content is off screen and the overlay looks like a dead end. When `FoldableBreakpoints.heightClassOf(paneHeight)` is `compact`, move the same button to the pane's top corner, outside the scroll view.
+
+**Toasts and loading indicators** from an overlay package are centred in the window, which is exactly where the crease is. Wrap them in Flutter's own `DisplayFeatureSubScreen`, in the package's one builder hook.
+
+**An anchored `showGeneralDialog`** (long-press menu, spotlight) has a second trap: the anchor from `localToGlobal` is in window coordinates, but beside a hinge the dialog's own origin is its pane. Pass `anchorPoint: anchor.center` so it opens in the anchor's pane, and shift the anchor by that pane's origin (`hinge.bounds.right` for the right pane) before using it in `Positioned`. The anchor was measured before opening, so also rebuild from a `LayoutBuilder` and clamp the lifted widget on **both** axes: after landscape to portrait its old `left` is off screen.
 
 For `OverlayEntry`: pure decoration (confetti, a flying coin, a drag ghost) needs nothing. Always confine anchored popups to the anchor's side of `context.separatingVerticalFeature`:
 
@@ -574,7 +627,7 @@ if (hinge != null) {
   final double rightPane = math.max(0, size.width - padding.right - hinge.bounds.right);
   final bool useRight = anchorRect != null
       ? anchorRect.center.dx >= hinge.bounds.center.dx
-      : rightPane >= leftPane;
+      : rightPane > leftPane;
   if (useRight && rightPane >= FoldableBreakpoints.minPaneWidth) {
     leftInset = hinge.bounds.right + 16;
   } else if (!useRight && leftPane >= FoldableBreakpoints.minPaneWidth) {

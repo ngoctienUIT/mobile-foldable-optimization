@@ -85,6 +85,14 @@ without_files_matching() {
   done
 }
 
+# Keeps only the hits whose file matches the pattern.
+files_matching() {
+  local hit
+  while IFS= read -r hit; do
+    if grep -qE "$1" "${hit%%:*}"; then echo "$hit"; fi
+  done
+}
+
 echo "============================================================"
 echo " Flutter Foldable & Dual-Screen Audit: $(pwd)"
 echo "============================================================"
@@ -276,6 +284,10 @@ if [ -d "lib" ]; then
     print_hits "Bottom navigation bars:" "$NAV_BARS" 0
     print_hits "NavigationRail / adaptive rail references:" "$NAV_RAILS" 0
   fi
+  if grep -rqE --include='*.dart' "\bFoldablePage\(" lib/ 2>/dev/null; then
+    BARE_ROUTES=$(grep -rnE --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "\b(NoTransitionPage|MaterialPageRoute|CupertinoPageRoute|PageRouteBuilder)(<[^(]*>)?\(" lib/ 2>/dev/null | without_files_matching "FoldablePage\(|FoldableOverlay\(" || true)
+    print_hits "Routes built in files without FoldablePage (check that each page is framed; shell tabs are fine):" "$BARE_ROUTES" 0
+  fi
 fi
 
 echo ""
@@ -287,12 +299,24 @@ if [ -d "lib" ]; then
   else
     echo "  [OK] Every raw overlay is in a file that handles hinges"
   fi
-  GENERAL_DIALOGS=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "showGeneralDialog" lib/ 2>/dev/null | without_files_matching "SafeArea\\(|FoldableOverlay|FoldPaneConfiner" || true)
+  GENERAL_DIALOGS=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "showGeneralDialog" lib/ 2>/dev/null | grep -vE '^[^:]*:[0-9]+: *//' | without_files_matching "SafeArea\\(|FoldableOverlay|FoldPaneConfiner" || true)
   print_hits "showGeneralDialog in files with no SafeArea (content runs under a side status strip):" "$GENERAL_DIALOGS" 1
-  # A side status strip (iPhone Duo cover) covers a sheet that ignores side insets.
-  UNSAFE_SHEETS=$(find lib -name '*.dart' ! -path '*/build/*' ! -path '*/.dart_tool/*' -print0 | xargs -0 awk '
+  # The dialog route removes the hinge from displayFeatures, so this code never runs.
+  DEAD_CREASE=$(grep -rn --include='*.dart' --exclude-dir=build --exclude-dir=.dart_tool "showGeneralDialog" lib/ 2>/dev/null | grep -vE '^[^:]*:[0-9]+: *//' | files_matching "separating(Horizontal|Vertical)Feature|FoldPaneConfiner|CreaseSplit" || true)
+  print_hits "showGeneralDialog in files that also read the hinge (it is always null inside that route; use a PageRouteBuilder for full-screen overlays):" "$DEAD_CREASE" 1
+  # One line per problem: <kind> <file:line: call>.
+  SHEETS=$(find lib -name '*.dart' ! -path '*/build/*' ! -path '*/.dart_tool/*' -print0 | xargs -0 awk '
     function finish() {
-      if (block != "" && block !~ /useSafeArea: *true|SafeArea\(/) print file ":" start ": " head
+      if (block != "") {
+        where = file ":" start ": " head
+        if (block !~ /useSafeArea: *true/) {
+          if (block !~ /SafeArea\(|SheetSideInsets\(/) print "UNSAFE " where
+          else if (block ~ /maxWidth/ && block ~ /SafeArea\( *top: false, *bottom: false/) print "DOUBLE " where
+        }
+        if (block !~ /isScrollControlled: *true/) print "SHORT " where
+        before = block; sub(/builder:.*/, "", before)
+        if (before ~ /maxHeight:[^,]*(MediaQuery|indowHeight|creenHeight|sizeOf)/) print "FROZEN " where
+      }
       block = ""; depth = 0
     }
     FNR == 1 { finish() }
@@ -307,6 +331,13 @@ if [ -d "lib" ]; then
     }
     END { finish() }
   ' 2>/dev/null || true)
+  UNSAFE_SHEETS=$(echo "$SHEETS" | sed -n 's/^UNSAFE //p')
+  print_hits "showModalBottomSheet without isScrollControlled: true (cut off at 9/16 of the height, 220dp on a landscape phone):" \
+    "$(echo "$SHEETS" | sed -n 's/^SHORT //p')" 1
+  print_hits "Width-capped sheet with an inner SafeArea(top: false, bottom: false) (side insets counted twice; use useSafeArea: true):" \
+    "$(echo "$SHEETS" | sed -n 's/^DOUBLE //p')" 1
+  print_hits "Sheet maxHeight computed before opening (keeps the old height after rotating; move it inside the builder):" \
+    "$(echo "$SHEETS" | sed -n 's/^FROZEN //p')" 1
   if [ -n "$UNSAFE_SHEETS" ]; then
     NO_SAFE_AREA=$(echo "$UNSAFE_SHEETS" | without_files_matching "SafeArea\\(")
     print_hits "showModalBottomSheet in files with no SafeArea (content runs under a side status strip):" "$NO_SAFE_AREA" 1

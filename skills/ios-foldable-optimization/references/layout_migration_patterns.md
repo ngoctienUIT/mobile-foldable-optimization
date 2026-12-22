@@ -193,3 +193,19 @@ Pass `targetPx` as `kCGImageSourceThumbnailMaxPixelSize` when downsampling image
 - **Rotating while open**: check each sheet by presenting it in portrait and then rotating and folding. Layout chosen from the size at presentation time is stale afterwards; read `GeometryReader` inside the sheet.
 - **Popovers**: always attach `sourceView`/`sourceRect` (UIKit) or `.popover(isPresented:)` (SwiftUI) and avoid overlapping a separating vertical hinge.
 - **Tabletop modals**: when `foldGeometry.separatingHorizontalFeature(in: proxy.size)` is non-nil, place the hero visual above `hinge.rect.minY` and dismiss/action controls below `hinge.rect.maxY`.
+- **`.medium` is inactive in compact height.** A sheet that offers only `.medium` fills the whole height on a landscape phone. Give it a scrolling body and its own close button, and test it there.
+- **The system moves its own sheets, alerts and menus off the fold; it does not move yours.** A custom full-screen overlay (celebration, photo viewer, toast) must keep its text and Close button clear with `reservedRegions` or `FoldPaneConfiner`, while its scrim covers both halves. In compact height, pin its Close button to a top corner, outside the scrolling content.
+
+---
+
+## 8. State and Measurements Across a Resize
+
+| Code | After rotating or folding | Fix |
+|---|---|---|
+| `if wide { HStack { Map() } } else { VStack { Map() } }` | `Map()` is a new view: position, playback and `@State` are lost | `let layout = wide ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout())`, then `layout { Map() }` |
+| `if fits { content } else { ScrollView { content } }` | Same, and a text field loses focus | Always keep the `ScrollView`, with `.scrollBounceBehavior(.basedOnSize)` |
+| `@State var height` set in `onAppear` | Keeps the old size | Read `GeometryReader`, or update it in `onChange(of: proxy.size)` |
+| Menu or spotlight anchor converted before presenting | Points to where the item was | Convert again after layout, and clamp on both axes |
+| Map region, annotations drawn in an overlay | Off centre, or beside their coordinates | Refit unless the user moved the map; convert coordinates again after layout |
+
+A 180° landscape turn keeps the same bounds, but UIKit does run `layoutSubviews`, with `interfaceOrientation` already updated (checked on iOS 27). A layout observer needs no extra orientation notification.

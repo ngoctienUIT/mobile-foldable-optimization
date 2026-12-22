@@ -82,6 +82,10 @@ final List<_Viewport> _viewports = <_Viewport>[
     features: [_fold(455, 0, 40, 669)],
   ),
   _v('book', 740, 840, features: [_fold(370, 0, 0, 840)]),
+  _v('landscape_foldable', 880, 660, features: [_fold(440, 0, 0, 660)]),
+  _v('trifold', 1080, 792),
+  _v('split_small', 412, 400),
+  _v('android_landscape', 640, 360),
   _v('tablet_landscape', 1280, 800),
 ];
 

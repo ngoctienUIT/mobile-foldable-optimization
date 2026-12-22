@@ -196,6 +196,8 @@ if [ -n "$SRC_DIRS" ]; then
   POPUPS=$(search_src "\b(PopupWindow|DropdownMenu|ExposedDropdownMenuBox)\b")
   MODALS=$(search_src "\b(AlertDialog|ModalBottomSheet|BottomSheetDialog|DialogFragment)\b" | wc -l | tr -d ' ')
   print_hits "PopupWindow / DropdownMenu sites (verify hinge & inset clearance):" "$POPUPS" 0
+  HALF_SHEETS=$(search_src "rememberModalBottomSheetState\(" | grep -v "skipPartiallyExpanded" || true)
+  print_hits "rememberModalBottomSheetState without skipPartiallyExpanded (opens half hidden on landscape phones):" "$HALF_SHEETS" 0
   echo "  [INFO] Modal / Dialog call sites to review for maxWidth (440/480dp) & scrollability: ${MODALS:-0}"
 fi
 
